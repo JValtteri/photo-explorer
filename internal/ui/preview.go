@@ -258,7 +258,7 @@ func (s *Shell) rebuildPreviewConfig(photoFolder bool) {
 		check := widget.NewCheck(string(name), nil)
 		// Set the field directly: SetChecked fires OnChanged and would treat a
 		// render of the current list as a user edit.
-		check.Checked = containsField(selected, name)
+		check.Checked = core.ContainsField(selected, name)
 		check.OnChanged = func(on bool) {
 			s.changePreviewField(photoFolder, name, on)
 		}
@@ -293,13 +293,4 @@ func (s *Shell) movePreviewField(photoFolder bool, field core.MetadataField, del
 	}
 	s.rebuildPreviewConfig(photoFolder)
 	s.updatePreview(s.panel.View())
-}
-
-func containsField(fields []core.MetadataField, field core.MetadataField) bool {
-	for _, candidate := range fields {
-		if candidate == field {
-			return true
-		}
-	}
-	return false
 }

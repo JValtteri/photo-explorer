@@ -7,6 +7,23 @@ import (
 	"time"
 )
 
+// SortDirection is the direction of a single-field detail sort. SortDefault
+// restores the familiar folders-first, case-insensitive Name order.
+type SortDirection uint8
+
+const (
+	SortDefault SortDirection = iota
+	SortAscending
+	SortDescending
+)
+
+// SortState is the current detail-view sort. Field is ignored when Direction
+// is SortDefault.
+type SortState struct {
+	Field     MetadataField
+	Direction SortDirection
+}
+
 // SortEntries returns a copy of entries in the requested order. The default
 // order groups Folders before Files and sorts each group by Name
 // case-insensitively. Explicit sorts keep Folders grouped before Files, use

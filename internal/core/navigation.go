@@ -23,8 +23,8 @@ type Breadcrumb struct {
 	Path string
 }
 
-// FolderNode is one selectable Folder in the left folder tree.
-type FolderNode struct {
+// ChildFolder is one selectable Folder offered by the left folder tree.
+type ChildFolder struct {
 	Name string
 	Path string
 }
@@ -111,25 +111,25 @@ func (e *Explorer) Breadcrumbs() []Breadcrumb {
 
 // ChildFolders returns the direct child Folders of a Folder for the left
 // folder tree, in case-insensitive Name order. Files are omitted.
-func (e *Explorer) ChildFolders(ctx context.Context, folder string) ([]FolderNode, error) {
+func (e *Explorer) ChildFolders(ctx context.Context, folder string) ([]ChildFolder, error) {
 	entries, err := e.ListFolder(ctx, folder)
 	if err != nil {
 		return nil, err
 	}
-	nodes := make([]FolderNode, 0, len(entries))
+	folders := make([]ChildFolder, 0, len(entries))
 	for _, entry := range entries {
 		if entry.Kind == FolderKind {
-			nodes = append(nodes, FolderNode{Name: entry.Name, Path: entry.Path})
+			folders = append(folders, ChildFolder{Name: entry.Name, Path: entry.Path})
 		}
 	}
-	sort.Slice(nodes, func(i, j int) bool {
-		left, right := strings.ToLower(nodes[i].Name), strings.ToLower(nodes[j].Name)
+	sort.Slice(folders, func(i, j int) bool {
+		left, right := strings.ToLower(folders[i].Name), strings.ToLower(folders[j].Name)
 		if left != right {
 			return left < right
 		}
-		return nodes[i].Name < nodes[j].Name
+		return folders[i].Name < folders[j].Name
 	})
-	return nodes, nil
+	return folders, nil
 }
 
 // CanBack reports whether Back has a Folder to return to.

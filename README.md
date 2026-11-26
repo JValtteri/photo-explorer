@@ -25,9 +25,9 @@ action backed by LibRaw.
   white balance, camera colour matrix, sRGB, camera orientation and half size.
 - `internal/ui` — Fyne detail view and preview panel; reads **Entries** only
   through core.
-- `cmd/photo-explorer` — wiring and driver selection. The `fyne` build tag
-  selects the real desktop driver; the default uses a headless software driver
-  for hosts without native GL/X11 libraries.
+- `cmd/photo-explorer` — wiring and driver selection. The `fyne` build tag and
+  the packaging script produce the installable windowed app. Without that tag
+  the binary uses a headless software driver for local smoke tests only.
 
 ## Commands
 
@@ -73,14 +73,15 @@ Expected output starts with the **Folder** `sub`, followed by the fixture
 ## Packaging
 
 ```sh
-./scripts/package.sh [version]         # dist/photo-explorer-<version>.tar.gz
+./scripts/package.sh [version]         # installable desktop app by default
+PHOTO_EXPLORER_BUILD=headless ./scripts/package.sh [version]  # local smoke only
 ```
 
-The archive contains the binary, `photo-explorer.desktop` and `icon.png`.
-By default the script builds the real desktop binary when `pkg-config` finds
-the native libraries, otherwise it falls back to the headless binary and says
-so on stderr. Force a mode with `PHOTO_EXPLORER_BUILD=desktop` or
-`PHOTO_EXPLORER_BUILD=headless`.
+Packaging builds with `-tags fyne` and fails clearly when the native GL/X11
+libraries are missing; it never silently substitutes a headless binary. The
+archive contains the binary, `photo-explorer.desktop` and `icon.png`. The
+`headless` override is only for local smoke runs: its binary has no desktop
+window and must not be distributed as the application.
 
 ## Configuration
 

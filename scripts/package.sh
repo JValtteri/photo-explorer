@@ -7,25 +7,19 @@ version="${1:-0.1.0}"
 dist="$root/dist"
 stage="$dist/photo-explorer-$version"
 archive="$dist/photo-explorer-$version.tar.gz"
-mode="${PHOTO_EXPLORER_BUILD:-auto}"
+mode="${PHOTO_EXPLORER_BUILD:-desktop}"
 
 case "$mode" in
   desktop)
     tags=fyne
     ;;
   headless)
+    # Local smoke builds only. The resulting binary has no desktop window and
+    # is not an installable application.
     tags=""
     ;;
-  auto)
-    if pkg-config --exists gl x11 xrandr xinerama xcursor 2>/dev/null; then
-      tags=fyne
-    else
-      echo "note: native Fyne build libraries are unavailable; building the headless fallback" >&2
-      tags=""
-    fi
-    ;;
   *)
-    echo "PHOTO_EXPLORER_BUILD must be auto, desktop or headless" >&2
+    echo "PHOTO_EXPLORER_BUILD must be desktop or headless" >&2
     exit 2
     ;;
 esac

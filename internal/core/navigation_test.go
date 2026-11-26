@@ -59,7 +59,7 @@ func TestExplorerChildFoldersListsOnlyFoldersAndCanBeSelected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ChildFolders: %v", err)
 	}
-	want := []core.FolderNode{
+	want := []core.ChildFolder{
 		{Name: "a", Path: "/photos/a"},
 		{Name: "B", Path: "/photos/B"},
 	}

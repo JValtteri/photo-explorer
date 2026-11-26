@@ -126,7 +126,7 @@ func (e *Explorer) MoveProfileField(ctx context.Context, profile FolderProfile, 
 	})
 }
 
-// SetFieldWidth stores a column width in pixels for one Metadata Field.
+// SetFieldWidth stores a detail-view width in pixels for one Metadata Field.
 func (e *Explorer) SetFieldWidth(ctx context.Context, profile FolderProfile, field MetadataField, width int) error {
 	if !validProfile(profile) {
 		return fmt.Errorf("unknown Folder profile %q", profile)
