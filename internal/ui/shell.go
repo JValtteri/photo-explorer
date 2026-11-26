@@ -30,6 +30,10 @@ type Shell struct {
 	window       fyne.Window
 	selectedRows map[int]bool
 	anchorRow    int
+	dragPaths    []string
+	dragCopy     bool
+	dragActive   bool
+	hoverFolder  string
 	pendingPaths []string
 	pendingOp    operation
 	nameBar      *fyne.Container
@@ -140,9 +144,11 @@ func (s *Shell) Entries() []core.Entry {
 func (s *Shell) newTable() {
 	detail := widget.NewTable(
 		func() (int, int) { return len(s.entries), len(core.AllMetadataFields) },
-		func() fyne.CanvasObject { return widget.NewLabel("") },
+		func() fyne.CanvasObject {
+			return newFolderDropLabel(s.dropOnFolder, s.setHoverFolder)
+		},
 		func(id widget.TableCellID, object fyne.CanvasObject) {
-			s.updateCell(id, object.(*widget.Label))
+			s.updateCell(id, object.(*folderDropLabel))
 		},
 	)
 	detail.ShowHeaderRow = true
@@ -159,7 +165,7 @@ func (s *Shell) newTable() {
 		}
 		label.SetText("")
 	}
-	detail.SetRowHeight(-1, 32)
+	detail.SetRowHeight(-1, entryHeaderHeight)
 	for column := range core.AllMetadataFields {
 		width := float32(150)
 		if column == 0 {
@@ -179,6 +185,10 @@ func (s *Shell) newTable() {
 	}
 	s.table.onKey = s.handleDetailKey
 	s.table.onSecondary = s.showContextMenu
+	s.table.onDragStart = s.beginDrag
+	s.table.onDragMove = s.continueDrag
+	s.table.onDragEnd = s.endDrag
+	s.table.onDragDrop = func() { s.dropOnFolder(s.hoverFolder) }
 }
 
 func (s *Shell) refreshStatus() {
@@ -210,9 +220,12 @@ func (s *Shell) newTree() *widget.Tree {
 			}
 			return len(s.childFolderIDs(string(id))) > 0
 		},
-		func(bool) fyne.CanvasObject { return widget.NewLabel("") },
+		func(bool) fyne.CanvasObject {
+			return newFolderDropLabel(s.dropOnFolder, s.setHoverFolder)
+		},
 		func(id widget.TreeNodeID, _ bool, object fyne.CanvasObject) {
-			label := object.(*widget.Label)
+			label := object.(*folderDropLabel)
+			label.folder = string(id)
 			if id == "" {
 				label.SetText("")
 				return
@@ -331,10 +344,17 @@ func (s *Shell) Status() string {
 	return s.status.Text
 }
 
-func (s *Shell) updateCell(id widget.TableCellID, label *widget.Label) {
+func (s *Shell) updateCell(id widget.TableCellID, label *folderDropLabel) {
+	label.folder = ""
 	if id.Row < 0 || id.Row >= len(s.entries) || id.Col < 0 || id.Col >= len(core.AllMetadataFields) {
 		label.SetText("")
 		return
 	}
-	label.SetText(s.entries[id.Row].Metadata.FieldText(core.AllMetadataFields[id.Col]))
+	entry := s.entries[id.Row]
+	// Only the Name cell of a Folder is a drop target: Files cannot receive a
+	// drop, and repeating the target across columns would be confusing.
+	if id.Col == 0 && entry.Kind == core.FolderKind {
+		label.folder = entry.Path
+	}
+	label.SetText(entry.Metadata.FieldText(core.AllMetadataFields[id.Col]))
 }
