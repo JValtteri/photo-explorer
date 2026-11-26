@@ -83,6 +83,14 @@ archive contains the binary, `photo-explorer.desktop` and `icon.png`. The
 `headless` override is only for local smoke runs: its binary has no desktop
 window and must not be distributed as the application.
 
+## Releases
+
+Every push to `main` runs `.github/workflows/release.yml`. It verifies the tree,
+computes the next `v0.X` tag from existing `v0.*` tags, builds the desktop
+package and publishes it as a GitHub pre-release with the tar.gz attached.
+Pushes to other branches do not publish releases; re-running the workflow for an
+already released commit is a no-op.
+
 ## Configuration
 
 There is no preference UI yet. Preferences live at

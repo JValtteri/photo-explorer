@@ -1,0 +1,97 @@
+name: Release
+
+"on":
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: photo-explorer-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish pre-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libraw-dev libgl1-mesa-dev libegl1-mesa-dev \
+            xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+
+      - name: Verify
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Compute next version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          refs="$(mktemp)"
+          gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/v0." \
+            --paginate --jq '.[] | [.ref, .object.sha] | @tsv' > "$refs"
+
+          # A re-run of an already released commit must not publish a second release.
+          already="$(awk -v sha="$GITHUB_SHA" \
+            '$2 == sha { sub(/^refs\/tags\//, "", $1); print $1; exit }' "$refs")"
+          if [[ -n "$already" ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Commit $GITHUB_SHA is already released as $already"
+            exit 0
+          fi
+
+          next="$(awk -F '\t' '
+            $1 ~ /^refs\/tags\/v0\.[0-9]+$/ {
+              number = $1
+              sub(/^refs\/tags\/v0\./, "", number)
+              number += 0
+              if (number > highest) highest = number
+            }
+            END { print highest + 1 }
+          ' "$refs")"
+          tag="v0.${next}"
+
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+          echo "Next release: $tag"
+
+      - name: Package
+        if: steps.version.outputs.skip != 'true'
+        run: ./scripts/package.sh "${{ steps.version.outputs.version }}"
+
+      - name: Publish pre-release
+        if: steps.version.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          archive="dist/photo-explorer-${TAG}.tar.gz"
+
+          test -f "$archive"
+          gh release create "$TAG" "$archive" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --prerelease \
+            --generate-notes
