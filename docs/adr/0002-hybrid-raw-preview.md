@@ -1,0 +1,3 @@
+# Hybrid RAW preview
+
+A "correctly interpreted" RAW preview can mean either the camera-rendered JPEG embedded in the file or a true RAW development. Embedded JPEGs decode in roughly 200 ms while full RAW development can take seconds, so the preview panel shows the embedded JPEG by default and offers an explicit on-demand LibRaw development using camera white balance, camera colour matrix, sRGB output, orientation, and half-size processing. Metadata is extracted on a separate path: standard EXIF first, LibRaw-normalised values as fallback, ignoring EXIF inside embedded previews. We rejected always developing the RAW (too slow), embedded-only previews (not a true RAW render), and GPL CLI converters such as darktable and RawTherapee (process overhead and licensing).
