@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Explorer turns FileSystem results into the Entries shown by the UI. It is
@@ -12,18 +13,41 @@ import (
 type Explorer struct {
 	files FileSystem
 
-	mu       sync.Mutex
-	folder   string
-	entries  []Entry
-	back     []string
-	forward  []string
-	listStop context.CancelFunc
-	listGen  uint64
+	mu        sync.Mutex
+	folder    string
+	entries   []Entry
+	selection []Entry
+	back      []string
+	forward   []string
+	listStop  context.CancelFunc
+	listGen   uint64
+
+	grace        time.Duration
+	clock        Clock
+	scans        map[string]*folderScan
+	folderCounts map[string]int
+	scanGen      uint64
+	listeners    map[uint64]func(StatusBar)
+	listenerGen  uint64
 }
 
 // NewExplorer creates an Explorer backed by a FileSystem adapter.
-func NewExplorer(files FileSystem) *Explorer {
-	return &Explorer{files: files}
+func NewExplorer(files FileSystem, options ...ExplorerOption) *Explorer {
+	e := &Explorer{
+		files:        files,
+		grace:        5 * time.Second,
+		clock:        systemClock{},
+		scans:        make(map[string]*folderScan),
+		folderCounts: make(map[string]int),
+		listeners:    make(map[uint64]func(StatusBar)),
+	}
+	for _, option := range options {
+		option(e)
+	}
+	if e.clock == nil {
+		e.clock = systemClock{}
+	}
+	return e
 }
 
 // ListFolder returns the Entries of a Folder in default order: Folders before

@@ -28,6 +28,7 @@ type Shell struct {
 	table    *widget.Table
 
 	navBar        *fyne.Container
+	statusBar     *widget.Label
 	backButton    *widget.Button
 	forwardButton *widget.Button
 	upButton      *widget.Button
@@ -56,18 +57,26 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 		treeNames:    make(map[string]string),
 		treeShown:    true,
 	}
+	shell.statusBar = widget.NewLabel("")
+	explorer.OnStatusChanged(func(status core.StatusBar) {
+		if status.Folder != explorer.CurrentFolder() {
+			return
+		}
+		fyne.Do(func() { shell.statusBar.SetText(status.Text) })
+	})
 	shell.newTable()
 	shell.newNavigation()
 	shell.tree = shell.newTree()
 	shell.split = container.NewHSplit(shell.tree, shell.table)
 	shell.split.Offset = 0.22
 	shell.refreshNavigation()
+	shell.refreshStatus()
 	return shell, nil
 }
 
 // CanvasObject is the content to place in a Fyne window.
 func (s *Shell) CanvasObject() fyne.CanvasObject {
-	return container.NewBorder(s.navBar, nil, nil, nil, s.split)
+	return container.NewBorder(s.navBar, s.statusBar, nil, nil, s.split)
 }
 
 // Entries returns the Entries currently shown in the detail view.
@@ -101,6 +110,17 @@ func (s *Shell) newTable() {
 	s.table.SetColumnWidth(0, 280)
 	s.table.SetColumnWidth(1, 160)
 	s.table.SetColumnWidth(2, 110)
+	s.table.OnSelected = func(id widget.TableCellID) {
+		if id.Row < 0 || id.Row >= len(s.entries) {
+			return
+		}
+		s.explorer.SetSelection([]string{s.entries[id.Row].Path})
+	}
+	s.table.OnUnselected = func(widget.TableCellID) { s.explorer.SetSelection(nil) }
+}
+
+func (s *Shell) refreshStatus() {
+	s.statusBar.SetText(s.explorer.Status().Text)
 }
 
 func (s *Shell) newNavigation() {
@@ -227,7 +247,9 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 				return
 			}
 			s.entries = entries
+			s.table.UnselectAll()
 			s.table.Refresh()
+			s.refreshStatus()
 			s.treeChildren = make(map[string][]widget.TreeNodeID)
 			s.treeNames = make(map[string]string)
 			s.tree.Refresh()

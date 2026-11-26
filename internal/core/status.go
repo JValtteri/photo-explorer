@@ -1,0 +1,187 @@
+package core
+
+import "fmt"
+
+// StatusKind distinguishes the two summaries shown in the status bar.
+type StatusKind string
+
+const (
+	// StatusSelection summarises the Entries the user has selected.
+	StatusSelection StatusKind = "selection"
+	// StatusFolder summarises the current Folder when nothing is selected.
+	StatusFolder StatusKind = "folder"
+)
+
+// FolderSizeState describes how the current Folder's total size is known.
+type FolderSizeState string
+
+const (
+	// FolderSizeCalculating means the total is not known yet.
+	FolderSizeCalculating FolderSizeState = "calculating"
+	// FolderSizeReady means the background scan has finished.
+	FolderSizeReady FolderSizeState = "ready"
+	// FolderSizeCancelled means the scan was interrupted and no total is shown.
+	FolderSizeCancelled FolderSizeState = "cancelled"
+)
+
+const (
+	// CalculatingText is shown while a Folder total is unknown.
+	CalculatingText = "calculating…"
+	// CancelledSizeText replaces a Folder total whose scan was cancelled.
+	CancelledSizeText = "—"
+)
+
+// StatusBar is the view model rendered by the bottom status bar.
+type StatusBar struct {
+	Folder     string
+	Kind       StatusKind
+	Count      int
+	Size       int64
+	SizeText   string
+	FolderSize FolderSizeState
+	Text       string
+}
+
+// SetSelection selects the Entries with the given Paths, replacing any prior
+// selection. Paths that are not currently shown Entries are ignored. It returns
+// the selected Entries in the order of the supplied Paths.
+func (e *Explorer) SetSelection(paths []string) []Entry {
+	e.mu.Lock()
+	byPath := make(map[string]Entry, len(e.entries))
+	for _, entry := range e.entries {
+		byPath[entry.Path] = entry
+	}
+	selected := make([]Entry, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		if seen[p] {
+			continue
+		}
+		entry, ok := byPath[p]
+		if !ok {
+			continue
+		}
+		seen[p] = true
+		selected = append(selected, entry)
+	}
+	e.selection = selected
+	e.mu.Unlock()
+	e.publishCurrentStatus()
+	return append([]Entry(nil), selected...)
+}
+
+// Selection returns the currently selected Entries.
+func (e *Explorer) Selection() []Entry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]Entry(nil), e.selection...)
+}
+
+// OnStatusChanged registers a listener for status-bar changes. It returns an
+// unsubscribe function. Listeners are called with a snapshot after the state
+// changes, outside the Explorer lock.
+func (e *Explorer) OnStatusChanged(listener func(StatusBar)) func() {
+	e.mu.Lock()
+	e.listenerGen++
+	id := e.listenerGen
+	e.listeners[id] = listener
+	e.mu.Unlock()
+	return func() {
+		e.mu.Lock()
+		delete(e.listeners, id)
+		e.mu.Unlock()
+	}
+}
+
+// Status returns a snapshot of what the status bar should show now.
+func (e *Explorer) Status() StatusBar {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.statusLocked()
+}
+
+// StatusFor returns the Folder summary for a known Folder, even when it is not
+// the Folder currently shown. This makes a cancelled scan observable while the
+// user is browsing elsewhere.
+func (e *Explorer) StatusFor(folder string) StatusBar {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.statusForLocked(folder)
+}
+
+func (e *Explorer) publishCurrentStatus() {
+	e.publishStatusFor("")
+}
+
+// publishStatusFor notifies listeners when folder is the current Folder, or
+// unconditionally when folder is empty.
+func (e *Explorer) publishStatusFor(folder string) {
+	e.mu.Lock()
+	if folder != "" && folder != e.folder {
+		e.mu.Unlock()
+		return
+	}
+	status := e.statusLocked()
+	listeners := make([]func(StatusBar), 0, len(e.listeners))
+	for _, listener := range e.listeners {
+		listeners = append(listeners, listener)
+	}
+	e.mu.Unlock()
+	for _, listener := range listeners {
+		listener(status)
+	}
+}
+
+func (e *Explorer) statusLocked() StatusBar {
+	return e.statusForLocked(e.folder)
+}
+
+func (e *Explorer) statusForLocked(folder string) StatusBar {
+	if folder == e.folder && len(e.selection) > 0 {
+		var total int64
+		for _, entry := range e.selection {
+			total += entry.Size
+		}
+		sizeText := FormatSize(total)
+		return StatusBar{
+			Folder:   folder,
+			Kind:     StatusSelection,
+			Count:    len(e.selection),
+			Size:     total,
+			SizeText: sizeText,
+			Text:     fmt.Sprintf("%d selected, %s", len(e.selection), sizeText),
+		}
+	}
+	state := FolderSizeCalculating
+	var size int64
+	if scan, ok := e.scans[folder]; ok {
+		state = scan.state
+		if state == FolderSizeReady {
+			size = scan.size
+		}
+	}
+	sizeText := CalculatingText
+	switch state {
+	case FolderSizeReady:
+		sizeText = FormatSize(size)
+	case FolderSizeCancelled:
+		sizeText = CancelledSizeText
+	}
+	count := e.folderCounts[folder]
+	return StatusBar{
+		Folder:     folder,
+		Kind:       StatusFolder,
+		Count:      count,
+		Size:       size,
+		SizeText:   sizeText,
+		FolderSize: state,
+		Text:       fmt.Sprintf("%s, %s", entryCountText(count), sizeText),
+	}
+}
+
+func entryCountText(count int) string {
+	if count == 1 {
+		return "1 Entry"
+	}
+	return fmt.Sprintf("%d Entries", count)
+}
