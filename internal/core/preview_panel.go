@@ -18,6 +18,9 @@ const (
 	// maxPileDecodedPhotos bounds preview work for a large selection. Every
 	// other Entry in the pile is represented by a glyph.
 	maxPileDecodedPhotos = 3
+
+	// DefaultPreviewWorkers bounds concurrent preview renders.
+	DefaultPreviewWorkers = 4
 )
 
 // MultipleSelectedText is displayed in the preview panel for a Metadata Field
@@ -64,21 +67,77 @@ type PreviewView struct {
 // PreviewPanel owns the focused Entries, the panel's open state and width, and
 // the two independent preview field lists. It talks only to the Previewer and
 // Configuration ports, so core has no decoder libraries or filesystem calls.
+// PreviewPool bounds concurrent preview renders. A pool can be shared by
+// several panels; a single-panel app gets its own default pool.
+type PreviewPool struct {
+	workers chan struct{}
+}
+
+// NewPreviewPool creates a pool allowing at most workers renders at once.
+func NewPreviewPool(workers int) *PreviewPool {
+	if workers < 1 {
+		workers = 1
+	}
+	return &PreviewPool{workers: make(chan struct{}, workers)}
+}
+
+func (p *PreviewPool) acquire(ctx context.Context) bool {
+	select {
+	case p.workers <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (p *PreviewPool) release() { <-p.workers }
+
 type PreviewPanel struct {
 	previewer Previewer
 	config    Configuration
+	pool      *PreviewPool
 
 	mu      sync.RWMutex
 	prefs   Preferences
 	entries []Entry
 	photo   bool
 	view    PreviewView
+
+	workMu     sync.Mutex
+	workCancel context.CancelFunc
+	workGen    uint64
+}
+
+// PanelOption configures a PreviewPanel.
+type PanelOption func(*PreviewPanel)
+
+// WithPreviewWorkers bounds the number of concurrent preview renders. Values
+// below one are treated as one worker.
+func WithPreviewWorkers(workers int) PanelOption {
+	return func(p *PreviewPanel) { p.pool = NewPreviewPool(workers) }
+}
+
+// WithPreviewPool shares a bounded preview pool between panels.
+func WithPreviewPool(pool *PreviewPool) PanelOption {
+	return func(p *PreviewPanel) {
+		if pool != nil {
+			p.pool = pool
+		}
+	}
 }
 
 // NewPreviewPanel creates a preview panel. A nil Configuration keeps state in
-// memory; a nil Previewer shows a placeholder with a status message.
-func NewPreviewPanel(previewer Previewer, config Configuration) *PreviewPanel {
-	panel := &PreviewPanel{previewer: previewer, config: config}
+// memory; a nil Previewer shows a placeholder with a status message. Preview
+// work is bounded and cancellable by default.
+func NewPreviewPanel(previewer Previewer, config Configuration, options ...PanelOption) *PreviewPanel {
+	panel := &PreviewPanel{
+		previewer: previewer,
+		config:    config,
+		pool:      NewPreviewPool(DefaultPreviewWorkers),
+	}
+	for _, option := range options {
+		option(panel)
+	}
 	panel.prefs = previewDefaults(Preferences{})
 	return panel
 }
@@ -238,8 +297,47 @@ func (p *PreviewPanel) Develop(ctx context.Context) PreviewView {
 	return p.render(ctx, entries, photoFolder, PreviewDeveloped)
 }
 
-// Clear drops the focused Entries and the last rendered snapshot.
+// FocusAsync schedules one Entry's embedded preview on the bounded worker
+// pool. done is called on the worker goroutine only if this render is still
+// the newest one when it finishes; callers hand it to their UI toolkit.
+func (p *PreviewPanel) FocusAsync(ctx context.Context, entry Entry, photoFolder bool, done func(PreviewView)) {
+	p.schedule(ctx, []Entry{entry}, photoFolder, PreviewEmbedded, done)
+}
+
+// FocusSelectionAsync schedules a Pile preview. The Entries are copied before
+// the worker starts, so later selection changes cannot alter this request.
+func (p *PreviewPanel) FocusSelectionAsync(ctx context.Context, entries []Entry, photoFolder bool, done func(PreviewView)) {
+	p.schedule(ctx, append([]Entry(nil), entries...), photoFolder, PreviewEmbedded, done)
+}
+
+// DevelopAsync schedules RAW development of the currently focused Entry.
+func (p *PreviewPanel) DevelopAsync(ctx context.Context, done func(PreviewView)) {
+	p.mu.RLock()
+	entries, photoFolder := append([]Entry(nil), p.entries...), p.photo
+	p.mu.RUnlock()
+	if len(entries) != 1 {
+		return
+	}
+	p.schedule(ctx, entries, photoFolder, PreviewDeveloped, done)
+}
+
+// CancelPreview cancels in-flight preview work. No result from a cancelled
+// render is committed or delivered to its callback. Navigation calls this
+// before scheduling a new render.
+func (p *PreviewPanel) CancelPreview() {
+	p.workMu.Lock()
+	if p.workCancel != nil {
+		p.workCancel()
+		p.workCancel = nil
+	}
+	p.workGen++
+	p.workMu.Unlock()
+}
+
+// Clear drops the focused Entries and the last rendered snapshot. It also
+// cancels any scheduled render so a cleared preview cannot reappear.
 func (p *PreviewPanel) Clear() {
+	p.CancelPreview()
 	p.mu.Lock()
 	p.entries = nil
 	p.view = PreviewView{}
@@ -253,10 +351,79 @@ func (p *PreviewPanel) View() PreviewView {
 	return cloneView(p.view)
 }
 
+// schedule runs one render on the bounded pool. A newer request cancels the
+// previous context; the generation guard prevents stale results from being
+// committed or delivered even if a cancelled renderer ignores its context.
+func (p *PreviewPanel) schedule(ctx context.Context, entries []Entry, photoFolder bool, mode PreviewMode, done func(PreviewView)) {
+	workCtx, generation, cancel := p.beginWork(ctx)
+	go func() {
+		defer p.finishWork(generation, cancel)
+		if !p.pool.acquire(workCtx) {
+			return
+		}
+		defer p.pool.release()
+		if !p.isCurrent(generation) || workCtx.Err() != nil {
+			return
+		}
+		previous := p.View()
+		view := p.buildView(workCtx, entries, photoFolder, mode, previous)
+		if !p.isCurrent(generation) || workCtx.Err() != nil {
+			return
+		}
+		p.commit(view, entries, photoFolder)
+		if done != nil {
+			done(cloneView(view))
+		}
+	}()
+}
+
 func (p *PreviewPanel) render(ctx context.Context, entries []Entry, photoFolder bool, mode PreviewMode) PreviewView {
-	p.mu.RLock()
-	previous := cloneView(p.view)
-	p.mu.RUnlock()
+	workCtx, generation, cancel := p.beginWork(ctx)
+	defer p.finishWork(generation, cancel)
+	previous := p.View()
+	view := p.buildView(workCtx, entries, photoFolder, mode, previous)
+	if workCtx.Err() == nil && p.isCurrent(generation) {
+		p.commit(view, entries, photoFolder)
+	}
+	return cloneView(view)
+}
+
+func (p *PreviewPanel) beginWork(ctx context.Context) (context.Context, uint64, context.CancelFunc) {
+	p.workMu.Lock()
+	defer p.workMu.Unlock()
+	if p.workCancel != nil {
+		p.workCancel()
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	p.workCancel = cancel
+	p.workGen++
+	return workCtx, p.workGen, cancel
+}
+
+func (p *PreviewPanel) isCurrent(generation uint64) bool {
+	p.workMu.Lock()
+	defer p.workMu.Unlock()
+	return p.workGen == generation
+}
+
+func (p *PreviewPanel) finishWork(generation uint64, cancel context.CancelFunc) {
+	p.workMu.Lock()
+	if p.workGen == generation && p.workCancel != nil {
+		p.workCancel = nil
+	}
+	p.workMu.Unlock()
+	cancel()
+}
+
+func (p *PreviewPanel) commit(view PreviewView, entries []Entry, photoFolder bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.entries = append([]Entry(nil), entries...)
+	p.photo = photoFolder
+	p.view = cloneView(view)
+}
+
+func (p *PreviewPanel) buildView(ctx context.Context, entries []Entry, photoFolder bool, mode PreviewMode, previous PreviewView) PreviewView {
 	fields := p.Fields(photoFolder)
 	view := PreviewView{
 		PhotoFolder: photoFolder,
@@ -303,10 +470,6 @@ func (p *PreviewPanel) render(ctx context.Context, entries []Entry, photoFolder 
 	if ctx.Err() != nil && view.Status == "" {
 		view.Status = fmt.Sprintf("preview: %v", ctx.Err())
 	}
-	p.mu.Lock()
-	p.entries, p.photo = entries, photoFolder
-	p.view = cloneView(view)
-	p.mu.Unlock()
 	return view
 }
 

@@ -44,7 +44,7 @@ func main() {
 	// Embedded JPEGs stay the default preview; the explicit Develop RAW action
 	// reaches the LibRaw developer through preview.WithDeveloper.
 	panel := core.NewPreviewPanel(preview.New(files, preview.WithDeveloper(raw.New(files))), configStore)
-	shell, err := ui.NewShellWithPreview(ctx, explorer, panel, folder)
+	shell, err := ui.NewShell(ctx, explorer, folder, ui.WithPreviewPanel(panel))
 	if err != nil {
 		log.Fatalf("open start Folder %q: %v", folder, err)
 	}

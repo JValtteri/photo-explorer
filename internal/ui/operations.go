@@ -372,18 +372,7 @@ func (s *Shell) operate(action func(context.Context) ([]core.Entry, error)) {
 			if seq != s.navSeq.Load() {
 				return
 			}
-			s.entries = entries
-			s.clearSelection()
-			s.status.SetText(s.explorer.Status())
-			s.refreshColumns()
-			s.previewSeq.Add(1)
-			s.clearPreview()
-			s.table.Refresh()
-			s.refreshStatus()
-			s.treeChildren = make(map[string][]widget.TreeNodeID)
-			s.treeNames = make(map[string]string)
-			s.tree.Refresh()
-			s.refreshNavigation()
+			s.applyEntries(entries)
 		})
 	}()
 }
