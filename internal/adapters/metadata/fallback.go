@@ -8,21 +8,19 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
-// TIFFFallback is the default normalised fallback used when no LibRaw reader
-// is supplied. It reads a small subset of standard TIFF tags in pure Go and
-// cannot interpret camera-specific RAW containers or maker notes. It is a
-// documented fallback, not LibRaw support; pass a real LibRaw-normalised
-// core.MetadataReader with WithRawFallback for full RAW coverage.
-type TIFFFallback struct{}
+// TIFFFallback is an optional pure-Go fallback reading a small subset of
+// standard TIFF tags. It cannot interpret camera RAW containers or maker notes
+// and is never presented as LibRaw support; select it with WithTIFFFallback.
+type TIFFFallback struct{ Files core.FileSystem }
 
 var _ core.MetadataReader = TIFFFallback{}
 
 // Read returns the TIFF subset that can be interpreted without a RAW decoder.
-func (TIFFFallback) Read(ctx context.Context, file core.FileInfo) (core.Metadata, error) {
+func (f TIFFFallback) Read(ctx context.Context, file core.FileInfo) (core.Metadata, error) {
 	if err := ctx.Err(); err != nil {
 		return core.Metadata{}, err
 	}
-	data, err := readPrefix(file.Path)
+	data, err := readFilePrefix(ctx, f.Files, file, maxMetadataBytes)
 	if err != nil {
 		return core.Metadata{}, err
 	}

@@ -8,8 +8,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
+)
+
+// maxRawBytes bounds the bytes handed to LibRaw for one Photo.
+const maxRawBytes = 128 << 20
+
+// ColorSpace is the LibRaw output colour space. The values match LibRaw's
+// LIBRAW_COLORSPACE constants so no unnamed integer is passed to the decoder.
+type ColorSpace int
+
+const (
+	// ColorSpaceUnspecified leaves LibRaw's own default in place.
+	ColorSpaceUnspecified ColorSpace = 0
+	// ColorSpaceSRGB is LIBRAW_COLORSPACE_sRGB.
+	ColorSpaceSRGB ColorSpace = 1
+	// ColorSpaceAdobeRGB is LIBRAW_COLORSPACE_AdobeRGB.
+	ColorSpaceAdobeRGB ColorSpace = 2
 )
 
 // ErrNotRAW means the File's extension does not name a camera RAW Photo.
@@ -17,12 +34,12 @@ import (
 var ErrNotRAW = errors.New("not a RAW Photo")
 
 // Options are the LibRaw development settings required by the hybrid preview
-// ADR. OutputColor follows LibRaw's colour-space constants; 1 is sRGB and 2 is
-// Adobe RGB. UserFlip -1 means "use the orientation recorded in the RAW".
+// ADR. OutputColor is a named ColorSpace rather than a bare LibRaw integer.
+// UserFlip -1 means "use the orientation recorded in the RAW".
 type Options struct {
 	UseCameraWB     bool
 	UseCameraMatrix bool
-	OutputColor     int
+	OutputColor     ColorSpace
 	HalfSize        bool
 	UserFlip        int
 }
@@ -34,7 +51,7 @@ func DefaultOptions() Options {
 	return Options{
 		UseCameraWB:     true,
 		UseCameraMatrix: true,
-		OutputColor:     1, // LIBRAW_COLORSPACE_sRGB
+		OutputColor:     ColorSpaceSRGB,
 		HalfSize:        true,
 		UserFlip:        -1,
 	}
@@ -50,14 +67,16 @@ func WithOptions(options Options) Option {
 }
 
 // Developer renders a true RAW development into an encoded JPEG preview. Its
-// develop method is supplied by a build-tagged LibRaw or fallback adapter.
+// develop method is supplied by a build-tagged LibRaw or fallback adapter, and
+// every file read goes through the injected FileSystem port.
 type Developer struct {
+	files   core.FileSystem
 	options Options
 }
 
 // New creates a Developer with the default camera/sRGB/half-size options.
-func New(options ...Option) *Developer {
-	developer := &Developer{options: DefaultOptions()}
+func New(files core.FileSystem, options ...Option) *Developer {
+	developer := &Developer{files: files, options: DefaultOptions()}
 	for _, option := range options {
 		option(developer)
 	}
@@ -89,4 +108,25 @@ func (d *Developer) Render(ctx context.Context, request core.PreviewRequest) (co
 	}
 	image.Mode = core.PreviewDeveloped
 	return image, nil
+}
+
+// readRawBytes reads the RAW Photo through the FileSystem port before handing
+// it to LibRaw as an in-memory buffer.
+func readRawBytes(ctx context.Context, files core.FileSystem, file core.FileInfo) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if files == nil {
+		return nil, fmt.Errorf("RAW FileSystem is not configured for %q", file.Path)
+	}
+	reader, err := files.Open(ctx, file.Path)
+	if err != nil {
+		return nil, fmt.Errorf("open RAW Photo %q: %w", file.Path, err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, maxRawBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read RAW Photo %q: %w", file.Path, err)
+	}
+	return data, nil
 }

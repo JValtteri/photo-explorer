@@ -38,7 +38,7 @@ func (d *Developer) develop(ctx context.Context, file core.FileInfo, options Opt
 	}
 	params.UseCameraWB = boolInt(options.UseCameraWB)
 	params.UseCameraMatrix = boolInt(options.UseCameraMatrix)
-	params.OutputColor = options.OutputColor
+	params.OutputColor = int(options.OutputColor)
 	params.OutputBPS = 8
 	params.HalfSize = boolInt(options.HalfSize)
 	params.UserFlip = options.UserFlip
@@ -46,7 +46,11 @@ func (d *Developer) develop(ctx context.Context, file core.FileInfo, options Opt
 		return core.PreviewImage{}, fmt.Errorf("set LibRaw output params: %w", err)
 	}
 
-	if err := processor.OpenFile(file.Path); err != nil {
+	data, err := readRawBytes(ctx, d.files, file)
+	if err != nil {
+		return core.PreviewImage{}, err
+	}
+	if err := processor.OpenBuffer(data); err != nil {
 		return core.PreviewImage{}, fmt.Errorf("open RAW file: %w", err)
 	}
 	if err := ctx.Err(); err != nil {

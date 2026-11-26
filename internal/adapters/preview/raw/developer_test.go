@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview/raw"
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -44,7 +45,7 @@ func develop(t *testing.T, developer *raw.Developer, file core.FileInfo) core.Pr
 }
 
 func TestDevelopRAWUsesCameraSettingsOrientationAndHalfSize(t *testing.T) {
-	developer := raw.New()
+	developer := raw.New(localfs.New())
 	file := fixture(t, "")
 	got := develop(t, developer, file)
 
@@ -66,14 +67,14 @@ func TestDevelopRAWUsesCameraSettingsOrientationAndHalfSize(t *testing.T) {
 	}
 
 	options := developer.Options()
-	if !options.UseCameraWB || !options.UseCameraMatrix || options.OutputColor != 1 || !options.HalfSize || options.UserFlip != -1 {
+	if !options.UseCameraWB || !options.UseCameraMatrix || options.OutputColor != raw.ColorSpaceSRGB || !options.HalfSize || options.UserFlip != -1 {
 		t.Fatalf("development options: got %+v, want camera WB/matrix, sRGB, half size, camera orientation", options)
 	}
 }
 
 func TestDevelopRAWOptionsAreAppliedToRenderedPixels(t *testing.T) {
 	file := fixture(t, "")
-	baseline := develop(t, raw.New(), file).Data
+	baseline := develop(t, raw.New(localfs.New()), file).Data
 
 	cases := []struct {
 		name    string
@@ -81,7 +82,7 @@ func TestDevelopRAWOptionsAreAppliedToRenderedPixels(t *testing.T) {
 	}{
 		{"camera white balance off", raw.Options{UseCameraWB: false}},
 		{"camera colour matrix off", raw.Options{UseCameraMatrix: false}},
-		{"Adobe RGB output instead of sRGB", raw.Options{OutputColor: 2}},
+		{"Adobe RGB output instead of sRGB", raw.Options{OutputColor: raw.ColorSpaceAdobeRGB}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +95,7 @@ func TestDevelopRAWOptionsAreAppliedToRenderedPixels(t *testing.T) {
 			case tc.options.OutputColor != 0:
 				options.OutputColor = tc.options.OutputColor
 			}
-			got := develop(t, raw.New(raw.WithOptions(options)), file).Data
+			got := develop(t, raw.New(localfs.New(), raw.WithOptions(options)), file).Data
 			if bytes.Equal(got, baseline) {
 				t.Error("development option did not change the rendered pixels")
 			}
@@ -116,7 +117,7 @@ func TestDevelopRAWAcceptsEverySupportedRAWExtension(t *testing.T) {
 				t.Fatalf("copy RAW fixture: %v", err)
 			}
 			file := core.FileInfo{Name: filepath.Base(name), Path: name, Size: int64(len(data))}
-			got := develop(t, raw.New(), file)
+			got := develop(t, raw.New(localfs.New()), file)
 			if !bytes.HasPrefix(got.Data, []byte{0xff, 0xd8, 0xff}) {
 				t.Fatal("developed preview is not a JPEG")
 			}
@@ -127,7 +128,7 @@ func TestDevelopRAWAcceptsEverySupportedRAWExtension(t *testing.T) {
 func TestDevelopRAWRejectsOrdinaryPhotoExtensions(t *testing.T) {
 	for _, name := range []string{"photo.jpg", "photo.png", "photo.webp", "photo.gif"} {
 		t.Run(name, func(t *testing.T) {
-			_, err := raw.New().Render(context.Background(), core.PreviewRequest{
+			_, err := raw.New(localfs.New()).Render(context.Background(), core.PreviewRequest{
 				File: core.FileInfo{Name: name, Path: "unused"}, Mode: core.PreviewDeveloped,
 			})
 			if !errors.Is(err, raw.ErrNotRAW) {
@@ -147,7 +148,7 @@ func TestDevelopRAWFailsWithNoImageForCorruptInput(t *testing.T) {
 	if err := os.WriteFile(name, data, 0o600); err != nil {
 		t.Fatalf("write corrupt fixture: %v", err)
 	}
-	developer := raw.New()
+	developer := raw.New(localfs.New())
 	got, err := developer.Render(context.Background(), core.PreviewRequest{
 		File: core.FileInfo{Name: filepath.Base(name), Path: name}, Mode: core.PreviewDeveloped,
 	})
@@ -165,7 +166,7 @@ func TestDevelopRAWFailsWithNoImageForCorruptInput(t *testing.T) {
 func TestDevelopRAWRespectsCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := raw.New().Render(ctx, core.PreviewRequest{
+	_, err := raw.New(localfs.New()).Render(ctx, core.PreviewRequest{
 		File: fixture(t, ""), Mode: core.PreviewDeveloped,
 	})
 	if err == nil {
@@ -175,7 +176,7 @@ func TestDevelopRAWRespectsCancelledContext(t *testing.T) {
 
 func TestDevelopActionReplacesEmbeddedPreviewAndPreservesItOnFailure(t *testing.T) {
 	ctx := context.Background()
-	panel := core.NewPreviewPanel(preview.New(preview.WithDeveloper(raw.New())), nil)
+	panel := core.NewPreviewPanel(preview.New(localfs.New(), preview.WithDeveloper(raw.New(localfs.New()))), nil)
 
 	rawFile := fixture(t, "")
 	embedded := panel.Focus(ctx, core.Entry{Name: rawFile.Name, Path: rawFile.Path}, true)

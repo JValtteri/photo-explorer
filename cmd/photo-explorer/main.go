@@ -27,9 +27,10 @@ func main() {
 	// widths, sort and preview panel state. Four background readers keep the
 	// UI responsive on large Folders.
 	configStore := config.NewXDG()
-	explorer, err := core.NewExplorer(ctx, localfs.New(),
+	files := localfs.New()
+	explorer, err := core.NewExplorer(ctx, files,
 		core.WithConfiguration(configStore),
-		core.WithMetadataReader(metadata.New()),
+		core.WithMetadataReader(metadata.New(files)),
 		core.WithMetadataWorkers(4),
 	)
 	if err != nil {
@@ -42,7 +43,7 @@ func main() {
 
 	// Embedded JPEGs stay the default preview; the explicit Develop RAW action
 	// reaches the LibRaw developer through preview.WithDeveloper.
-	panel := core.NewPreviewPanel(preview.New(preview.WithDeveloper(raw.New())), configStore)
+	panel := core.NewPreviewPanel(preview.New(files, preview.WithDeveloper(raw.New(files))), configStore)
 	shell, err := ui.NewShellWithPreview(ctx, explorer, panel, folder)
 	if err != nil {
 		log.Fatalf("open start Folder %q: %v", folder, err)
