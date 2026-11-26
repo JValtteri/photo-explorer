@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -50,6 +51,38 @@ func (f *statusFileSystem) List(ctx context.Context, folder string) ([]core.File
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]core.FileInfo(nil), f.infos[folder]...), nil
+}
+
+func (f *statusFileSystem) Mkdir(context.Context, string, string) error {
+	return errors.New("unexpected Mkdir in status test")
+}
+
+func (f *statusFileSystem) Create(context.Context, string, string) error {
+	return errors.New("unexpected Create in status test")
+}
+
+func (f *statusFileSystem) Rename(context.Context, string, string) error {
+	return errors.New("unexpected Rename in status test")
+}
+
+func (f *statusFileSystem) Copy(context.Context, []string, string) error {
+	return errors.New("unexpected Copy in status test")
+}
+
+func (f *statusFileSystem) Move(context.Context, []string, string) error {
+	return errors.New("unexpected Move in status test")
+}
+
+func (f *statusFileSystem) TrashAvailable(context.Context, string) (bool, error) {
+	return false, errors.New("unexpected TrashAvailable in status test")
+}
+
+func (f *statusFileSystem) Trash(context.Context, []string) error {
+	return errors.New("unexpected Trash in status test")
+}
+
+func (f *statusFileSystem) Delete(context.Context, string) error {
+	return errors.New("unexpected Delete in status test")
 }
 
 func (f *statusFileSystem) callCount(folder string) int {

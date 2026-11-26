@@ -25,9 +25,20 @@ type Shell struct {
 	explorer *core.Explorer
 	entries  []core.Entry
 	fields   []core.MetadataField
-	table    *widget.Table
+	table    *entryTable
 	status   *widget.Label
 	root     *fyne.Container
+
+	window       fyne.Window
+	selectedRows map[int]bool
+	anchorRow    int
+	pendingPaths []string
+	pendingOp    operation
+	nameBar      *fyne.Container
+	nameLabel    *widget.Label
+	nameEntry    *widget.Entry
+	nameAction   func(string)
+	pendingLabel *widget.Label
 
 	navBar        *fyne.Container
 	statusBar     *widget.Label
@@ -51,7 +62,6 @@ type Shell struct {
 	navSeq       atomic.Uint64
 
 	panel      *core.PreviewPanel
-	window     fyne.Window
 	previewSeq atomic.Uint64
 
 	previewSplit         *container.Split
@@ -93,6 +103,8 @@ func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *
 		entries:      entries,
 		fields:       explorer.VisibleFields(),
 		prefsProfile: explorer.CurrentProfile(),
+		selectedRows: make(map[int]bool),
+		anchorRow:    -1,
 		treeChildren: make(map[string][]widget.TreeNodeID),
 		treeNames:    make(map[string]string),
 		treeShown:    true,
@@ -107,6 +119,7 @@ func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *
 	})
 	shell.newTable()
 	shell.newNavigation()
+	shell.newNameBar()
 	shell.tree = shell.newTree()
 	shell.split = container.NewHSplit(shell.tree, shell.table)
 	shell.split.Offset = 0.22
@@ -122,7 +135,8 @@ func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *
 	shell.prefsPanel = shell.newPreferencesPanel()
 	shell.prefsPanel.Hide()
 	shell.bottomPanel = container.NewVBox(shell.prefsPanel, shell.status, shell.statusBar)
-	shell.root = container.NewBorder(shell.navBar, shell.bottomPanel, nil, nil, shell.previewSplit)
+	shell.root = container.NewBorder(shell.navBar, shell.bottomPanel, nil, nil,
+		container.NewBorder(shell.nameBar, nil, nil, nil, shell.previewSplit))
 	shell.refreshStatus()
 	return shell, nil
 }
@@ -138,19 +152,19 @@ func (s *Shell) Entries() []core.Entry {
 }
 
 func (s *Shell) newTable() {
-	s.table = widget.NewTable(
+	detail := widget.NewTable(
 		func() (int, int) { return len(s.entries), len(s.fields) },
 		func() fyne.CanvasObject { return widget.NewLabel("") },
 		func(id widget.TableCellID, object fyne.CanvasObject) {
 			s.updateCell(id, object.(*widget.Label))
 		},
 	)
-	s.table.ShowHeaderRow = true
-	s.table.CreateHeader = func() fyne.CanvasObject {
+	detail.ShowHeaderRow = true
+	detail.CreateHeader = func() fyne.CanvasObject {
 		button := widget.NewButton("", nil)
 		return button
 	}
-	s.table.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
+	detail.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
 		button := object.(*widget.Button)
 		if id.Row == -1 && id.Col >= 0 && id.Col < len(s.fields) {
 			field := s.fields[id.Col]
@@ -161,20 +175,20 @@ func (s *Shell) newTable() {
 		button.SetText("")
 		button.OnTapped = nil
 	}
-	s.table.SetRowHeight(-1, 36)
+	detail.SetRowHeight(-1, 36)
+	s.table = &entryTable{Table: detail, selectedRow: -1}
 	s.applyColumnWidths()
 	s.table.OnSelected = func(id widget.TableCellID) {
-		if id.Row < 0 || id.Row >= len(s.entries) {
-			return
-		}
-		s.explorer.SetSelection([]string{s.entries[id.Row].Path})
+		s.selectEntry(id)
 		s.focusEntry(id)
 	}
 	s.table.OnUnselected = func(widget.TableCellID) {
-		s.explorer.SetSelection(nil)
+		s.clearSelection()
 		s.previewSeq.Add(1)
 		s.clearPreview()
 	}
+	s.table.onKey = s.handleDetailKey
+	s.table.onSecondary = s.showContextMenu
 }
 
 func fieldHeaderText(field core.MetadataField, sort core.SortState) string {
@@ -193,6 +207,12 @@ func (s *Shell) sortBy(field core.MetadataField) {
 		return
 	}
 	s.entries = s.explorer.Entries()
+	// Row numbers now refer to different Entries, so drop the old selection
+	// and its preview instead of showing metadata for the wrong Photo.
+	s.clearSelection()
+	s.previewSeq.Add(1)
+	s.clearPreview()
+	s.table.UnselectAll()
 	s.table.Refresh()
 }
 
@@ -225,6 +245,7 @@ func (s *Shell) newNavigation() {
 	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
 	s.prefsButton = widget.NewButton("Preferences", s.togglePreferences)
 	s.previewToggleButton = widget.NewButton("Hide preview", s.togglePreview)
+	s.pendingLabel = widget.NewLabel("")
 	s.navBar = container.NewHBox()
 }
 
@@ -289,7 +310,7 @@ func (s *Shell) folderName(folder string) string {
 func (s *Shell) refreshNavigation() {
 	objects := []fyne.CanvasObject{
 		s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(),
-		s.treeButton, s.prefsButton, s.previewToggleButton,
+		s.treeButton, s.prefsButton, s.previewToggleButton, s.pendingLabel,
 	}
 	for _, crumb := range s.explorer.Breadcrumbs() {
 		target := crumb.Path
@@ -341,6 +362,7 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 				return
 			}
 			s.entries = entries
+			s.clearSelection()
 			s.status.SetText(s.explorer.Status())
 			s.refreshColumns()
 			s.previewSeq.Add(1)

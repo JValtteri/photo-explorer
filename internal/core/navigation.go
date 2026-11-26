@@ -36,6 +36,7 @@ const (
 	listNavigate
 	listBack
 	listForward
+	listRefresh
 )
 
 // Open lists a Folder and makes it the current Folder without adding a history
@@ -208,6 +209,8 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 			e.forward = e.forward[1:]
 			e.folder = folder
 		}
+	case listRefresh:
+		// The current Folder and its history are unchanged.
 	}
 	if rejected {
 		e.mu.Unlock()
