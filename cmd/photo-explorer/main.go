@@ -12,6 +12,7 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
+	"github.com/jvaltteri/photo-explorer/internal/adapters/preview/raw"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 	"github.com/jvaltteri/photo-explorer/internal/ui"
 )
@@ -39,9 +40,9 @@ func main() {
 		folder = *startFolder
 	}
 
-	// The embedded JPEG adapter is the default Previewer. Ticket 08 supplies a
-	// RAW developer through preview.WithDeveloper for the explicit action.
-	panel := core.NewPreviewPanel(preview.New(), configStore)
+	// Embedded JPEGs stay the default preview; the explicit Develop RAW action
+	// reaches the LibRaw developer through preview.WithDeveloper.
+	panel := core.NewPreviewPanel(preview.New(preview.WithDeveloper(raw.New())), configStore)
 	shell, err := ui.NewShellWithPreview(ctx, explorer, panel, folder)
 	if err != nil {
 		log.Fatalf("open start Folder %q: %v", folder, err)
