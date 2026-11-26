@@ -256,9 +256,13 @@ func TestExplorerBrowsingDoesNotWaitForFolderSizeScan(t *testing.T) {
 		t.Fatal("Navigate blocked on the Folder size scan")
 	}
 
-	status := explorer.StatusSummary()
-	if status.Text != "1 Entry, calculating…" {
-		t.Errorf("status while scanning another Folder = %q", status.Text)
+	status := explorer.StatusFor("/photos")
+	if status.FolderSize != core.FolderSizeCalculating {
+		t.Errorf("status for Folder left behind = %#v, want calculating", status)
+	}
+	current := explorer.StatusSummary()
+	if current.Folder != "/other" || current.Count != 1 {
+		t.Errorf("current status = %#v, want /other with 1 Entry", current)
 	}
 	if got := files.callCount("/photos/sub"); got != 1 {
 		t.Errorf("List calls for /photos/sub = %d, want 1", got)
