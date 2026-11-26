@@ -29,6 +29,7 @@ type Shell struct {
 	root     *fyne.Container
 
 	navBar        *fyne.Container
+	statusBar     *widget.Label
 	backButton    *widget.Button
 	forwardButton *widget.Button
 	upButton      *widget.Button
@@ -66,6 +67,13 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 		treeNames:    make(map[string]string),
 		treeShown:    true,
 	}
+	shell.statusBar = widget.NewLabel("")
+	explorer.OnStatusChanged(func(status core.StatusBar) {
+		if status.Folder != explorer.CurrentFolder() {
+			return
+		}
+		fyne.Do(func() { shell.statusBar.SetText(status.Text) })
+	})
 	shell.newTable()
 	shell.newNavigation()
 	shell.tree = shell.newTree()
@@ -79,8 +87,9 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 	shell.status.Wrapping = fyne.TextWrapWord
 	shell.prefsPanel = shell.newPreferencesPanel()
 	shell.prefsPanel.Hide()
-	shell.bottomPanel = container.NewVBox(shell.prefsPanel, shell.status)
+	shell.bottomPanel = container.NewVBox(shell.prefsPanel, shell.status, shell.statusBar)
 	shell.root = container.NewBorder(shell.navBar, shell.bottomPanel, nil, nil, shell.split)
+	shell.refreshStatus()
 	return shell, nil
 }
 
@@ -120,6 +129,13 @@ func (s *Shell) newTable() {
 	}
 	s.table.SetRowHeight(-1, 36)
 	s.applyColumnWidths()
+	s.table.OnSelected = func(id widget.TableCellID) {
+		if id.Row < 0 || id.Row >= len(s.entries) {
+			return
+		}
+		s.explorer.SetSelection([]string{s.entries[id.Row].Path})
+	}
+	s.table.OnUnselected = func(widget.TableCellID) { s.explorer.SetSelection(nil) }
 }
 
 func fieldHeaderText(field core.MetadataField, sort core.SortState) string {
@@ -151,6 +167,10 @@ func (s *Shell) applyColumnWidths() {
 func (s *Shell) refreshColumns() {
 	s.fields = s.explorer.VisibleFields()
 	s.applyColumnWidths()
+}
+
+func (s *Shell) refreshStatus() {
+	s.statusBar.SetText(s.explorer.StatusSummary().Text)
 }
 
 func (s *Shell) newNavigation() {
@@ -280,7 +300,9 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 			s.entries = entries
 			s.status.SetText(s.explorer.Status())
 			s.refreshColumns()
+			s.table.UnselectAll()
 			s.table.Refresh()
+			s.refreshStatus()
 			s.treeChildren = make(map[string][]widget.TreeNodeID)
 			s.treeNames = make(map[string]string)
 			s.tree.Refresh()

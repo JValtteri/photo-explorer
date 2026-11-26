@@ -7,7 +7,9 @@ import (
 
 // ExplorerOptions holds optional collaborators for an Explorer. A
 // Configuration makes field profiles, widths and the current sort persistent;
-// a MetadataReader enables Photo Metadata Fields.
+// a MetadataReader enables Photo Metadata Fields. Unlike the singular
+// ExplorerOption used for Folder size tuning, this struct loads preferences
+// when the Explorer is constructed.
 type ExplorerOptions struct {
 	Configuration   Configuration
 	MetadataReader  MetadataReader
@@ -21,7 +23,7 @@ func NewExplorerWithOptions(ctx context.Context, files FileSystem, options Explo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	explorer := &Explorer{files: files, prefs: DefaultPreferences("")}
+	explorer := newExplorer(files, nil)
 	if options.MetadataReader != nil {
 		explorer.metadata = NewMetadataLoader(options.MetadataReader, options.MetadataWorkers)
 	}
