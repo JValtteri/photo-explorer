@@ -12,6 +12,13 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
+func init() {
+	// fyne/test installs a dummy app during package init. Clear it so the
+	// headless binary starts like the desktop binary: no current app until
+	// newApp is called. Startup smoke tests then catch ordering regressions.
+	fyne.SetCurrentApp(nil)
+}
+
 // newApp uses Fyne's software driver so builds and smoke tests work on hosts
 // without GL/X11 development libraries. It shows no desktop window.
 func newApp() fyne.App {

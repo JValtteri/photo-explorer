@@ -21,6 +21,10 @@ func main() {
 	startFolder := flag.String("folder", "", "start Folder (overrides the saved preference)")
 	flag.Parse()
 
+	// Fyne widgets need a current app before any renderer is created. NewShell
+	// builds widgets that force renderer creation while sizing them.
+	application := newApp()
+
 	ctx := context.Background()
 
 	// One Configuration adapter serves the start Folder, detail profiles,
@@ -49,7 +53,6 @@ func main() {
 		log.Fatalf("open start Folder %q: %v", folder, err)
 	}
 
-	application := newApp()
 	window := application.NewWindow("Photo Explorer — " + folder)
 	window.SetContent(shell.CanvasObject())
 	shell.AttachWindow(window)

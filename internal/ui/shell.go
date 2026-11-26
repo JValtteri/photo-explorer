@@ -100,6 +100,9 @@ func WithPreviewPanel(panel *core.PreviewPanel) ShellOption {
 // breadcrumb, history, folder-tree, sorting, preferences and an optional
 // collapsible preview panel.
 func NewShell(ctx context.Context, explorer *core.Explorer, folder string, options ...ShellOption) (*Shell, error) {
+	if fyne.CurrentApp() == nil {
+		return nil, errors.New("Fyne app must be created before building the shell")
+	}
 	settings := shellSettings{}
 	for _, option := range options {
 		option(&settings)
