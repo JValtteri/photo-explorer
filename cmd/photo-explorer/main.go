@@ -11,6 +11,7 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/adapters/config"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
+	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 	"github.com/jvaltteri/photo-explorer/internal/ui"
 )
@@ -20,7 +21,8 @@ func main() {
 	flag.Parse()
 
 	ctx := context.Background()
-	prefs, err := config.NewXDG().Load(ctx)
+	configStore := config.NewXDG()
+	prefs, err := configStore.Load(ctx)
 	if err != nil {
 		log.Fatalf("load preferences: %v", err)
 	}
@@ -32,7 +34,10 @@ func main() {
 	// Four background readers keep the UI responsive on large Folders; the
 	// loader cancels outstanding work when ctx is cancelled on navigation.
 	explorer := core.NewExplorerWithMetadata(localfs.New(), metadata.New(), 4)
-	shell, err := ui.NewShell(ctx, explorer, folder)
+	// The embedded JPEG adapter is the default Previewer. Ticket 08 supplies a
+	// RAW developer through preview.WithDeveloper for the explicit action.
+	panel := core.NewPreviewPanel(preview.New(), configStore)
+	shell, err := ui.NewShellWithPreview(ctx, explorer, panel, folder)
 	if err != nil {
 		log.Fatalf("open start Folder %q: %v", folder, err)
 	}
@@ -41,5 +46,11 @@ func main() {
 	window := application.NewWindow("Photo Explorer — " + folder)
 	window.SetContent(shell.CanvasObject())
 	window.Resize(fyne.NewSize(900, 600))
+	shell.SetWindow(window)
+	window.SetOnClosed(func() {
+		if err := panel.Save(ctx); err != nil {
+			log.Printf("save preview panel state: %v", err)
+		}
+	})
 	run(application, window, shell.Entries(), shell.Status())
 }

@@ -66,6 +66,12 @@ func (x *XDG) Load(ctx context.Context) (core.Preferences, error) {
 	if stored.StartFolder != "" {
 		prefs.StartFolder = stored.StartFolder
 	}
+	// Preview state is optional in older files; nil fields mean defaults are
+	// applied by core.PreviewPanel.Load.
+	prefs.PreviewOpen = stored.PreviewOpen
+	prefs.PreviewWidth = stored.PreviewWidth
+	prefs.PreviewPhotoFields = stored.PreviewPhotoFields
+	prefs.PreviewRegularFields = stored.PreviewRegularFields
 	return prefs, nil
 }
 
