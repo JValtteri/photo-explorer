@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 )
@@ -13,27 +12,34 @@ import (
 type Explorer struct {
 	files    FileSystem
 	metadata *MetadataLoader
+	config   Configuration
+	prefs    Preferences
 
-	mu       sync.RWMutex
-	status   string
-	folder   string
-	entries  []Entry
-	back     []string
-	forward  []string
-	listStop context.CancelFunc
-	listGen  uint64
+	mu            sync.RWMutex
+	status        string
+	folder        string
+	folderIsPhoto bool
+	entries       []Entry
+	back          []string
+	forward       []string
+	listStop      context.CancelFunc
+	listGen       uint64
 }
 
 // NewExplorer creates an Explorer backed by a FileSystem adapter. Common
 // Metadata Fields are filled from FileInfo; Photo metadata is left blank.
 func NewExplorer(files FileSystem) *Explorer {
-	return &Explorer{files: files}
+	return &Explorer{files: files, prefs: DefaultPreferences("")}
 }
 
 // NewExplorerWithMetadata creates an Explorer that also reads Photo Metadata
 // Fields through a bounded, cancellable MetadataLoader.
 func NewExplorerWithMetadata(files FileSystem, reader MetadataReader, workers int) *Explorer {
-	return &Explorer{files: files, metadata: NewMetadataLoader(reader, workers)}
+	return &Explorer{
+		files:    files,
+		metadata: NewMetadataLoader(reader, workers),
+		prefs:    DefaultPreferences(""),
+	}
 }
 
 // ListFolder returns the Entries of a Folder in default order: Folders before
@@ -70,17 +76,7 @@ func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, erro
 		})
 	}
 	e.applyMetadata(ctx, infos, entries)
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].Kind != entries[j].Kind {
-			return entries[i].Kind == FolderKind
-		}
-		left, right := strings.ToLower(entries[i].Name), strings.ToLower(entries[j].Name)
-		if left != right {
-			return left < right
-		}
-		return entries[i].Name < entries[j].Name
-	})
-	return entries, nil
+	return SortEntries(entries, e.CurrentSort()), nil
 }
 
 // applyMetadata attaches Photo metadata to the matching Entries, records
@@ -106,20 +102,25 @@ func (e *Explorer) applyMetadata(ctx context.Context, infos []FileInfo, entries 
 		}
 		e.setStatus(strings.Join(problems, "; "))
 	}
-	photoFolder := false
-	for i := range entries {
-		if entries[i].Kind == FileKind && entries[i].Metadata.HasPhotoValues() {
-			photoFolder = true
-			break
-		}
-	}
-	if photoFolder {
+	if folderHasPhotoMetadata(entries) {
 		for i := range entries {
 			if entries[i].Kind == FolderKind {
 				entries[i].IsPhotoFolder = true
 			}
 		}
 	}
+}
+
+// folderHasPhotoMetadata reports whether a listing contains a Photo whose
+// metadata was read successfully. It drives both Folder classification and
+// detail profile selection.
+func folderHasPhotoMetadata(entries []Entry) bool {
+	for _, entry := range entries {
+		if entry.Kind == FileKind && entry.Metadata.HasPhotoValues() {
+			return true
+		}
+	}
+	return false
 }
 
 // mergePhotoMetadata copies only Photo Metadata Fields, keeping core's

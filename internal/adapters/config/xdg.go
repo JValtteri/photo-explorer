@@ -47,26 +47,23 @@ func (x *XDG) Load(ctx context.Context) (core.Preferences, error) {
 	if err != nil {
 		return core.Preferences{}, fmt.Errorf("find home Folder: %w", err)
 	}
-	prefs := core.Preferences{StartFolder: home}
+	defaults := core.DefaultPreferences(home)
 	path, err := x.Path()
 	if err != nil {
-		return prefs, err
+		return defaults, err
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return prefs, nil
+		return defaults, nil
 	}
 	if err != nil {
-		return prefs, fmt.Errorf("read preferences: %w", err)
+		return defaults, fmt.Errorf("read preferences: %w", err)
 	}
 	var stored core.Preferences
 	if err := json.Unmarshal(data, &stored); err != nil {
-		return prefs, fmt.Errorf("parse preferences: %w", err)
+		return defaults, fmt.Errorf("parse preferences: %w", err)
 	}
-	if stored.StartFolder != "" {
-		prefs.StartFolder = stored.StartFolder
-	}
-	return prefs, nil
+	return core.NormalizePreferences(stored, defaults), nil
 }
 
 // Save writes preferences under the XDG config location.

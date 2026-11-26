@@ -205,6 +205,7 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 		e.folder = folder
 	}
 	e.entries = append([]Entry(nil), entries...)
+	e.folderIsPhoto = folderHasPhotoMetadata(entries)
 	return e.entriesCopyLocked(), nil
 }
 

@@ -23,16 +23,25 @@ type Shell struct {
 	ctx      context.Context
 	explorer *core.Explorer
 	entries  []core.Entry
+	fields   []core.MetadataField
 	table    *widget.Table
 	status   *widget.Label
+	root     *fyne.Container
 
 	navBar        *fyne.Container
 	backButton    *widget.Button
 	forwardButton *widget.Button
 	upButton      *widget.Button
 	treeButton    *widget.Button
+	prefsButton   *widget.Button
 	split         *container.Split
 	tree          *widget.Tree
+
+	prefsPanel         fyne.CanvasObject
+	bottomPanel        *fyne.Container
+	prefsShown         bool
+	prefsProfile       core.FolderProfile
+	prefsSelectedField core.MetadataField
 
 	treeChildren map[string][]widget.TreeNodeID
 	treeNames    map[string]string
@@ -41,7 +50,7 @@ type Shell struct {
 }
 
 // NewShell opens a start Folder through core and builds its detail view with
-// breadcrumb, history and folder-tree navigation.
+// breadcrumb, history, folder-tree, sorting and preferences controls.
 func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*Shell, error) {
 	entries, err := explorer.Open(ctx, folder)
 	if err != nil {
@@ -51,6 +60,8 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 		ctx:          ctx,
 		explorer:     explorer,
 		entries:      entries,
+		fields:       explorer.VisibleFields(),
+		prefsProfile: explorer.CurrentProfile(),
 		treeChildren: make(map[string][]widget.TreeNodeID),
 		treeNames:    make(map[string]string),
 		treeShown:    true,
@@ -66,12 +77,16 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 	// reports them while blank fields keep the list readable.
 	shell.status = widget.NewLabel(explorer.Status())
 	shell.status.Wrapping = fyne.TextWrapWord
+	shell.prefsPanel = shell.newPreferencesPanel()
+	shell.prefsPanel.Hide()
+	shell.bottomPanel = container.NewVBox(shell.prefsPanel, shell.status)
+	shell.root = container.NewBorder(shell.navBar, shell.bottomPanel, nil, nil, shell.split)
 	return shell, nil
 }
 
 // CanvasObject is the content to place in a Fyne window.
 func (s *Shell) CanvasObject() fyne.CanvasObject {
-	return container.NewBorder(s.navBar, s.status, nil, nil, s.split)
+	return s.root
 }
 
 // Entries returns the Entries currently shown in the detail view.
@@ -81,7 +96,7 @@ func (s *Shell) Entries() []core.Entry {
 
 func (s *Shell) newTable() {
 	s.table = widget.NewTable(
-		func() (int, int) { return len(s.entries), len(core.AllMetadataFields) },
+		func() (int, int) { return len(s.entries), len(s.fields) },
 		func() fyne.CanvasObject { return widget.NewLabel("") },
 		func(id widget.TableCellID, object fyne.CanvasObject) {
 			s.updateCell(id, object.(*widget.Label))
@@ -89,26 +104,53 @@ func (s *Shell) newTable() {
 	)
 	s.table.ShowHeaderRow = true
 	s.table.CreateHeader = func() fyne.CanvasObject {
-		label := widget.NewLabel("")
-		label.TextStyle.Bold = true
-		return label
+		button := widget.NewButton("", nil)
+		return button
 	}
 	s.table.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
-		label := object.(*widget.Label)
-		if id.Row == -1 && id.Col >= 0 && id.Col < len(core.AllMetadataFields) {
-			label.SetText(string(core.AllMetadataFields[id.Col]))
+		button := object.(*widget.Button)
+		if id.Row == -1 && id.Col >= 0 && id.Col < len(s.fields) {
+			field := s.fields[id.Col]
+			button.SetText(fieldHeaderText(field, s.explorer.CurrentSort()))
+			button.OnTapped = func() { s.sortBy(field) }
 			return
 		}
-		label.SetText("")
+		button.SetText("")
+		button.OnTapped = nil
 	}
-	s.table.SetRowHeight(-1, 32)
-	for column := range core.AllMetadataFields {
-		width := float32(150)
-		if column == 0 {
-			width = 240
-		}
-		s.table.SetColumnWidth(column, width)
+	s.table.SetRowHeight(-1, 36)
+	s.applyColumnWidths()
+}
+
+func fieldHeaderText(field core.MetadataField, sort core.SortState) string {
+	if sort.Direction == core.SortDefault || sort.Field != field {
+		return string(field)
 	}
+	if sort.Direction == core.SortDescending {
+		return string(field) + " ↓"
+	}
+	return string(field) + " ↑"
+}
+
+func (s *Shell) sortBy(field core.MetadataField) {
+	if err := s.explorer.ClickFieldHeader(s.ctx, field); err != nil {
+		log.Printf("sort by %s: %v", field, err)
+		return
+	}
+	s.entries = s.explorer.Entries()
+	s.table.Refresh()
+}
+
+func (s *Shell) applyColumnWidths() {
+	for column, field := range s.fields {
+		s.table.SetColumnWidth(column, float32(s.explorer.FieldWidth(field)))
+	}
+	s.table.Refresh()
+}
+
+func (s *Shell) refreshColumns() {
+	s.fields = s.explorer.VisibleFields()
+	s.applyColumnWidths()
 }
 
 func (s *Shell) newNavigation() {
@@ -122,6 +164,7 @@ func (s *Shell) newNavigation() {
 		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Up(ctx) })
 	})
 	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
+	s.prefsButton = widget.NewButton("Preferences", s.togglePreferences)
 	s.navBar = container.NewHBox()
 }
 
@@ -184,7 +227,7 @@ func (s *Shell) folderName(folder string) string {
 }
 
 func (s *Shell) refreshNavigation() {
-	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton}
+	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton, s.prefsButton}
 	for _, crumb := range s.explorer.Breadcrumbs() {
 		target := crumb.Path
 		objects = append(objects, widget.NewButton(crumb.Name, func() { s.navigateTo(target) }))
@@ -236,6 +279,7 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 			}
 			s.entries = entries
 			s.status.SetText(s.explorer.Status())
+			s.refreshColumns()
 			s.table.Refresh()
 			s.treeChildren = make(map[string][]widget.TreeNodeID)
 			s.treeNames = make(map[string]string)
@@ -251,9 +295,9 @@ func (s *Shell) Status() string {
 }
 
 func (s *Shell) updateCell(id widget.TableCellID, label *widget.Label) {
-	if id.Row < 0 || id.Row >= len(s.entries) || id.Col < 0 || id.Col >= len(core.AllMetadataFields) {
+	if id.Row < 0 || id.Row >= len(s.entries) || id.Col < 0 || id.Col >= len(s.fields) {
 		label.SetText("")
 		return
 	}
-	label.SetText(s.entries[id.Row].Metadata.FieldText(core.AllMetadataFields[id.Col]))
+	label.SetText(s.entries[id.Row].Metadata.FieldText(s.fields[id.Col]))
 }

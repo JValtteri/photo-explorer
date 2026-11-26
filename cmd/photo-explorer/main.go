@@ -20,18 +20,23 @@ func main() {
 	flag.Parse()
 
 	ctx := context.Background()
-	prefs, err := config.NewXDG().Load(ctx)
+
+	// One Configuration adapter serves both the start Folder and the detail
+	// profiles, widths and sort restored into core on startup. Four background
+	// readers keep the UI responsive on large Folders.
+	explorer, err := core.NewExplorerWithOptions(ctx, localfs.New(), core.ExplorerOptions{
+		Configuration:   config.NewXDG(),
+		MetadataReader:  metadata.New(),
+		MetadataWorkers: 4,
+	})
 	if err != nil {
-		log.Fatalf("load preferences: %v", err)
+		log.Fatalf("configure explorer: %v", err)
 	}
-	folder := prefs.StartFolder
+	folder := explorer.Preferences().StartFolder
 	if *startFolder != "" {
 		folder = *startFolder
 	}
 
-	// Four background readers keep the UI responsive on large Folders; the
-	// loader cancels outstanding work when ctx is cancelled on navigation.
-	explorer := core.NewExplorerWithMetadata(localfs.New(), metadata.New(), 4)
 	shell, err := ui.NewShell(ctx, explorer, folder)
 	if err != nil {
 		log.Fatalf("open start Folder %q: %v", folder, err)
