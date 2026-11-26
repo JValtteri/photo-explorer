@@ -125,7 +125,7 @@ func TestExplorerStatusSummarisesSelectedEntries(t *testing.T) {
 
 	explorer.SetSelection([]string{"/photos/holiday.jpg", "/photos/Raw.CR2"})
 
-	status := explorer.Status()
+	status := explorer.StatusSummary()
 	if status.Kind != core.StatusSelection {
 		t.Errorf("status Kind = %q, want %q", status.Kind, core.StatusSelection)
 	}
@@ -153,7 +153,7 @@ func TestExplorerNavigationClearsSelectionBeforeSummarisingFolder(t *testing.T) 
 		t.Fatalf("Open: %v", err)
 	}
 	explorer.SetSelection([]string{"/a/a.txt"})
-	if got := explorer.Status().Kind; got != core.StatusSelection {
+	if got := explorer.StatusSummary().Kind; got != core.StatusSelection {
 		t.Fatalf("status before Navigate = %q, want selection", got)
 	}
 
@@ -163,7 +163,7 @@ func TestExplorerNavigationClearsSelectionBeforeSummarisingFolder(t *testing.T) 
 	if got := explorer.Selection(); len(got) != 0 {
 		t.Errorf("Selection after Navigate = %#v, want empty", got)
 	}
-	status := explorer.Status()
+	status := explorer.StatusSummary()
 	if status.Kind != core.StatusFolder || status.Count != 1 {
 		t.Errorf("status after Navigate = %#v, want folder with 1 Entry", status)
 	}
@@ -189,7 +189,7 @@ func TestExplorerStatusShowsFolderCountAndBackgroundTotal(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	status := explorer.Status()
+	status := explorer.StatusSummary()
 	if status.Kind != core.StatusFolder || status.Count != 3 {
 		t.Fatalf("initial status = %#v, want folder with 3 Entries", status)
 	}
@@ -214,7 +214,7 @@ ready:
 	if status.Text != "3 Entries, 6.0 KiB" {
 		t.Errorf("ready status Text = %q, want %q", status.Text, "3 Entries, 6.0 KiB")
 	}
-	if got := explorer.Status(); got.Text != status.Text {
+	if got := explorer.StatusSummary(); got.Text != status.Text {
 		t.Errorf("Status after ready notification = %q, want %q", got.Text, status.Text)
 	}
 }
@@ -256,7 +256,7 @@ func TestExplorerBrowsingDoesNotWaitForFolderSizeScan(t *testing.T) {
 		t.Fatal("Navigate blocked on the Folder size scan")
 	}
 
-	status := explorer.Status()
+	status := explorer.StatusSummary()
 	if status.Text != "1 Entry, calculating…" {
 		t.Errorf("status while scanning another Folder = %q", status.Text)
 	}
@@ -304,7 +304,7 @@ func TestExplorerReturnWithinGraceContinuesFolderSizeScan(t *testing.T) {
 	if got := files.callCount("/photos/sub"); got != 1 {
 		t.Fatalf("List calls for /photos/sub after early return = %d, want 1", got)
 	}
-	if status := explorer.Status(); status.FolderSize != core.FolderSizeCalculating {
+	if status := explorer.StatusSummary(); status.FolderSize != core.FolderSizeCalculating {
 		t.Errorf("status after early return = %#v, want calculating", status)
 	}
 
@@ -385,7 +385,7 @@ func TestExplorerGraceExpiryCancelsAndReturnRestartsFolderSizeScan(t *testing.T)
 	if got := files.callCount("/photos/sub"); got != 2 {
 		t.Errorf("List calls for /photos/sub after restart = %d, want 2", got)
 	}
-	if status := explorer.Status(); status.FolderSize != core.FolderSizeCalculating {
+	if status := explorer.StatusSummary(); status.FolderSize != core.FolderSizeCalculating {
 		t.Errorf("status after restart = %#v, want calculating", status)
 	}
 

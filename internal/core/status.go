@@ -93,8 +93,9 @@ func (e *Explorer) OnStatusChanged(listener func(StatusBar)) func() {
 	}
 }
 
-// Status returns a snapshot of what the status bar should show now.
-func (e *Explorer) Status() StatusBar {
+// StatusSummary returns a snapshot of what the status bar should show now.
+// Explorer.Status remains the non-modal metadata message from folder listings.
+func (e *Explorer) StatusSummary() StatusBar {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.statusLocked()
