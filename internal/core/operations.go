@@ -11,6 +11,10 @@ var (
 	ErrInvalidName = errors.New("invalid Entry name")
 	// ErrDeleteCancelled means the user declined a permanent deletion.
 	ErrDeleteCancelled = errors.New("permanent deletion cancelled")
+	// ErrDragOutUnsupported means a drop had no Folder inside the app as its
+	// destination. Dragging Entries out to other applications is not a v1
+	// feature; no filesystem command is issued for such a gesture.
+	ErrDragOutUnsupported = errors.New("dragging Entries out of the app is not implemented")
 )
 
 // PermanentDeleteWarning is shown when XDG trash cannot be used. It must be
@@ -20,6 +24,29 @@ const PermanentDeleteWarning = "XDG trash is unavailable: deletion will be perma
 // DeleteConfirmation asks the user to confirm a permanent deletion. A false
 // result cancels the operation without changing the filesystem.
 type DeleteConfirmation func(warning string, paths []string) bool
+
+// DropIntent is the toolkit-neutral description of a completed drag and drop.
+// SourcePaths are Entries inside the app for an internal drag, or paths
+// supplied by the desktop for an external drop. Destination is a Folder inside
+// the app. Copy selects a Ctrl-drag or an import instead of a move.
+type DropIntent struct {
+	SourcePaths []string
+	Destination string
+	Copy        bool
+	External    bool
+}
+
+// Drop turns a drag and drop intent into the same operation command the
+// context menu uses, then returns the refreshed detail view.
+func (e *Explorer) Drop(ctx context.Context, intent DropIntent) ([]Entry, error) {
+	if intent.Destination == "" {
+		return nil, ErrDragOutUnsupported
+	}
+	if intent.Copy || intent.External {
+		return e.Copy(ctx, intent.SourcePaths, intent.Destination)
+	}
+	return e.Move(ctx, intent.SourcePaths, intent.Destination)
+}
 
 // CreateFolder creates a child Folder of the current Folder and returns the
 // refreshed detail view.

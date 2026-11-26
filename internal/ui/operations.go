@@ -25,14 +25,23 @@ const (
 	operationMove
 )
 
-// entryTable adds right-click and Delete/F2 handling to the detail view. It
-// delegates every other gesture to Fyne's Table so browsing still works.
+// entryHeaderHeight matches the header row height set in newTable. Drags
+// starting above it resize columns and must not start an Entry drag.
+const entryHeaderHeight = 36
+
+// entryTable adds right-click, Delete/F2 handling and in-app drag tracking to
+// the detail view. It delegates every other gesture to Fyne's Table so
+// browsing still works.
 type entryTable struct {
 	*widget.Table
 	modifier    fyne.KeyModifier
 	selectedRow int
 	onSecondary func(widget.TableCellID, fyne.Position)
 	onKey       func(*fyne.KeyEvent) bool
+	onDragStart func(fyne.KeyModifier)
+	onDragMove  func()
+	onDragEnd   func()
+	onDragDrop  func()
 }
 
 func (t *entryTable) MouseDown(event *desktop.MouseEvent) {
@@ -46,6 +55,36 @@ func (t *entryTable) MouseDown(event *desktop.MouseEvent) {
 		return
 	}
 	t.Table.MouseDown(event)
+	// Fyne reports the modifier on mouse-down but not on DragEvent. Capturing
+	// it here is what makes Ctrl-drag copy possible.
+	if event.Button == desktop.MouseButtonPrimary && event.Position.Y >= entryHeaderHeight && t.onDragStart != nil {
+		t.onDragStart(event.Modifier)
+	}
+}
+
+// Dragged keeps Fyne's column and row resizing intact while marking that an
+// Entry drag is in progress.
+func (t *entryTable) Dragged(event *fyne.DragEvent) {
+	t.Table.Dragged(event)
+	if t.onDragMove != nil {
+		t.onDragMove()
+	}
+}
+
+func (t *entryTable) DragEnd() {
+	t.Table.DragEnd()
+	if t.onDragEnd != nil {
+		t.onDragEnd()
+	}
+}
+
+// MouseUp runs before DragEnd. Fyne delivers mouse-up during a drag to the
+// dragged object rather than to the widget under the pointer, so the target is
+// read from the Folder label's hover callback.
+func (t *entryTable) MouseUp(*desktop.MouseEvent) {
+	if t.onDragDrop != nil {
+		t.onDragDrop()
+	}
 }
 
 func (t *entryTable) TypedKey(event *fyne.KeyEvent) {
@@ -93,6 +132,7 @@ func (s *Shell) clearSelection() {
 	s.selectedRows = make(map[int]bool)
 	s.anchorRow = -1
 	s.table.selectedRow = -1
+	s.hoverFolder = ""
 	s.syncSelection()
 }
 
@@ -297,6 +337,11 @@ func (s *Shell) AttachWindow(window fyne.Window) {
 		KeyName:  fyne.KeyF,
 		Modifier: fyne.KeyModifierControl | fyne.KeyModifierShift,
 	}, func(fyne.Shortcut) { s.newFile() })
+	// Fyne only reports OS drops at window level. Entries are never given an
+	// exportable drag payload, so dragging them out of the app is not exposed.
+	window.SetOnDropped(func(position fyne.Position, uris []fyne.URI) {
+		fyne.Do(func() { s.importDroppedURIs(position, uris) })
+	})
 }
 
 func (s *Shell) handleDetailKey(event *fyne.KeyEvent) bool {
