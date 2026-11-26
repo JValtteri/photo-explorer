@@ -77,6 +77,23 @@ func (s *Shell) selectEntry(id widget.TableCellID) {
 	s.table.modifier = 0
 	s.anchorRow = id.Row
 	s.updatePendingLabel()
+	s.syncSelection()
+}
+
+func (s *Shell) syncSelection() {
+	paths := s.selectedPaths()
+	if len(paths) == 0 {
+		s.explorer.SetSelection(nil)
+		return
+	}
+	s.explorer.SetSelection(paths)
+}
+
+func (s *Shell) clearSelection() {
+	s.selectedRows = make(map[int]bool)
+	s.anchorRow = -1
+	s.table.selectedRow = -1
+	s.syncSelection()
 }
 
 func (s *Shell) selectedEntries() []core.Entry {
@@ -311,9 +328,10 @@ func (s *Shell) operate(action func(context.Context) ([]core.Entry, error)) {
 				return
 			}
 			s.entries = entries
-			s.selectedRows = make(map[int]bool)
-			s.anchorRow = -1
+			s.clearSelection()
+			s.status.SetText(s.explorer.Status())
 			s.table.Refresh()
+			s.refreshStatus()
 			s.refreshNavigation()
 		})
 	}()

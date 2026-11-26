@@ -117,7 +117,9 @@ func (e *Explorer) Delete(ctx context.Context, paths []string, confirm DeleteCon
 // Refresh relists the current Folder so the detail view shows the result of an
 // operation. It keeps the Folder and the navigation history unchanged.
 func (e *Explorer) Refresh(ctx context.Context) ([]Entry, error) {
-	return e.runList(ctx, e.CurrentFolder(), listRefresh)
+	folder := e.CurrentFolder()
+	e.forgetFolderSize(folder)
+	return e.runList(ctx, folder, listRefresh)
 }
 
 func validateName(name string) error {

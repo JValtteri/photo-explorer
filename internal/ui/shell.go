@@ -16,8 +16,6 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
-var detailHeaders = []string{"Name", "Type", "Size"}
-
 // Shell is the single-window detail view for one Folder. Navigation chrome
 // turns user gestures into core commands; all browsing still happens through
 // the core FileSystem port.
@@ -26,6 +24,7 @@ type Shell struct {
 	explorer *core.Explorer
 	entries  []core.Entry
 	table    *entryTable
+	status   *widget.Label
 
 	window       fyne.Window
 	selectedRows map[int]bool
@@ -39,6 +38,7 @@ type Shell struct {
 	pendingLabel *widget.Label
 
 	navBar        *fyne.Container
+	statusBar     *widget.Label
 	backButton    *widget.Button
 	forwardButton *widget.Button
 	upButton      *widget.Button
@@ -69,6 +69,13 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 		treeNames:    make(map[string]string),
 		treeShown:    true,
 	}
+	shell.statusBar = widget.NewLabel("")
+	explorer.OnStatusChanged(func(status core.StatusBar) {
+		if status.Folder != explorer.CurrentFolder() {
+			return
+		}
+		fyne.Do(func() { shell.statusBar.SetText(status.Text) })
+	})
 	shell.newTable()
 	shell.newNavigation()
 	shell.newNameBar()
@@ -76,12 +83,19 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 	shell.split = container.NewHSplit(shell.tree, shell.table)
 	shell.split.Offset = 0.22
 	shell.refreshNavigation()
+
+	// Metadata failures stay non-modal: a status label beside the detail view
+	// reports them while blank fields keep the list readable.
+	shell.status = widget.NewLabel(explorer.Status())
+	shell.status.Wrapping = fyne.TextWrapWord
+	shell.refreshStatus()
 	return shell, nil
 }
 
 // CanvasObject is the content to place in a Fyne window.
 func (s *Shell) CanvasObject() fyne.CanvasObject {
-	return container.NewBorder(s.navBar, nil, nil, nil,
+	bottom := container.NewVBox(s.status, s.statusBar)
+	return container.NewBorder(s.navBar, bottom, nil, nil,
 		container.NewBorder(s.nameBar, nil, nil, nil, s.split))
 }
 
@@ -92,7 +106,7 @@ func (s *Shell) Entries() []core.Entry {
 
 func (s *Shell) newTable() {
 	detail := widget.NewTable(
-		func() (int, int) { return len(s.entries), len(detailHeaders) },
+		func() (int, int) { return len(s.entries), len(core.AllMetadataFields) },
 		func() fyne.CanvasObject { return widget.NewLabel("") },
 		func(id widget.TableCellID, object fyne.CanvasObject) {
 			s.updateCell(id, object.(*widget.Label))
@@ -106,20 +120,31 @@ func (s *Shell) newTable() {
 	}
 	detail.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
 		label := object.(*widget.Label)
-		if id.Row == -1 && id.Col >= 0 && id.Col < len(detailHeaders) {
-			label.SetText(detailHeaders[id.Col])
+		if id.Row == -1 && id.Col >= 0 && id.Col < len(core.AllMetadataFields) {
+			label.SetText(string(core.AllMetadataFields[id.Col]))
 			return
 		}
 		label.SetText("")
 	}
 	detail.SetRowHeight(-1, 32)
-	detail.SetColumnWidth(0, 280)
-	detail.SetColumnWidth(1, 160)
-	detail.SetColumnWidth(2, 110)
+	for column := range core.AllMetadataFields {
+		width := float32(150)
+		if column == 0 {
+			width = 240
+		}
+		detail.SetColumnWidth(column, width)
+	}
 	s.table = &entryTable{Table: detail, selectedRow: -1}
 	s.table.OnSelected = s.selectEntry
+	s.table.OnUnselected = func(widget.TableCellID) {
+		s.clearSelection()
+	}
 	s.table.onKey = s.handleDetailKey
 	s.table.onSecondary = s.showContextMenu
+}
+
+func (s *Shell) refreshStatus() {
+	s.statusBar.SetText(s.explorer.StatusSummary().Text)
 }
 
 func (s *Shell) newNavigation() {
@@ -247,10 +272,11 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 				return
 			}
 			s.entries = entries
-			s.selectedRows = make(map[int]bool)
-			s.anchorRow = -1
-			s.table.selectedRow = -1
+			s.clearSelection()
+			s.status.SetText(s.explorer.Status())
+			s.table.UnselectAll()
 			s.table.Refresh()
+			s.refreshStatus()
 			s.treeChildren = make(map[string][]widget.TreeNodeID)
 			s.treeNames = make(map[string]string)
 			s.tree.Refresh()
@@ -259,20 +285,15 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 	}()
 }
 
+// Status returns the non-modal metadata status message.
+func (s *Shell) Status() string {
+	return s.status.Text
+}
+
 func (s *Shell) updateCell(id widget.TableCellID, label *widget.Label) {
-	if id.Row < 0 || id.Row >= len(s.entries) {
+	if id.Row < 0 || id.Row >= len(s.entries) || id.Col < 0 || id.Col >= len(core.AllMetadataFields) {
 		label.SetText("")
 		return
 	}
-	entry := s.entries[id.Row]
-	switch id.Col {
-	case 0:
-		label.SetText(entry.Name)
-	case 1:
-		label.SetText(entry.Type)
-	case 2:
-		label.SetText(entry.SizeText)
-	default:
-		label.SetText("")
-	}
+	label.SetText(s.entries[id.Row].Metadata.FieldText(core.AllMetadataFields[id.Col]))
 }

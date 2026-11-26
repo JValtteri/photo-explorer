@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -16,6 +17,7 @@ import (
 // behaviour at the core seam. It owns the only state core operations can
 // change, plus the trash availability reported for each Entry.
 type operationsFileSystem struct {
+	mu                 sync.Mutex
 	infos              map[string]core.FileInfo
 	trashOK            bool
 	trashed            []string
@@ -37,11 +39,19 @@ func newOperationsFileSystem(folder string, specs ...fakeEntry) *operationsFileS
 }
 
 func (f *operationsFileSystem) add(folder, name string, isFolder bool, size int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addLocked(folder, name, isFolder, size)
+}
+
+func (f *operationsFileSystem) addLocked(folder, name string, isFolder bool, size int64) {
 	full := path.Join(folder, name)
 	f.infos[full] = core.FileInfo{Name: name, Path: full, IsFolder: isFolder, Size: size}
 }
 
 func (f *operationsFileSystem) List(_ context.Context, folder string) ([]core.FileInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	infos := make([]core.FileInfo, 0)
 	for _, info := range f.infos {
 		if path.Dir(info.Path) == path.Clean(folder) {
@@ -75,21 +85,29 @@ func (f *operationsFileSystem) renameTree(oldPath, newPath string) {
 }
 
 func (f *operationsFileSystem) Mkdir(_ context.Context, folder, name string) error {
-	f.add(folder, name, true, 0)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addLocked(folder, name, true, 0)
 	return nil
 }
 
 func (f *operationsFileSystem) Create(_ context.Context, folder, name string) error {
-	f.add(folder, name, false, 0)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addLocked(folder, name, false, 0)
 	return nil
 }
 
 func (f *operationsFileSystem) Rename(_ context.Context, oldPath, newName string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.renameTree(oldPath, path.Join(path.Dir(oldPath), newName))
 	return nil
 }
 
 func (f *operationsFileSystem) Copy(_ context.Context, paths []string, destination string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, p := range paths {
 		for _, key := range f.subtree(p) {
 			target := path.Join(destination, path.Base(p)) + strings.TrimPrefix(key, p)
@@ -105,6 +123,8 @@ func (f *operationsFileSystem) Copy(_ context.Context, paths []string, destinati
 }
 
 func (f *operationsFileSystem) Move(_ context.Context, paths []string, destination string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, p := range paths {
 		f.renameTree(p, path.Join(destination, path.Base(p)))
 	}
@@ -116,6 +136,8 @@ func (f *operationsFileSystem) TrashAvailable(_ context.Context, p string) (bool
 }
 
 func (f *operationsFileSystem) Trash(_ context.Context, paths []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.trashed = append(f.trashed, paths...)
 	for _, p := range paths {
 		for _, key := range f.subtree(p) {
@@ -126,6 +148,8 @@ func (f *operationsFileSystem) Trash(_ context.Context, paths []string) error {
 }
 
 func (f *operationsFileSystem) Delete(_ context.Context, p string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.permanentlyDeleted = append(f.permanentlyDeleted, p)
 	for _, key := range f.subtree(p) {
 		delete(f.infos, key)

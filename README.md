@@ -2,10 +2,11 @@
 
 A Linux desktop explorer shell built with Go and Fyne. It opens a start
 **Folder** and lists its **Folders** and **Files** as **Entries** in a detail
-view with **Name**, **Type** and **Size**. A breadcrumb bar, Back/Forward/Up
-buttons and a collapsible folder tree navigate between **Folders**; navigating
-away cancels listing work for the previous **Folder**. Photo-specific
-**Metadata Fields** and previews arrive in later tickets.
+view with all fifteen **Metadata Fields**; Photo values are filled where
+available and blank elsewhere. A breadcrumb bar, Back/Forward/Up buttons and a
+collapsible folder tree navigate between **Folders**; navigating away cancels
+listing and metadata work for the previous **Folder**. Previews arrive in
+later tickets.
 
 ## Layout
 
@@ -13,6 +14,8 @@ away cancels listing work for the previous **Folder**. Photo-specific
   operating-system filesystem calls.
 - `internal/adapters/localfs` — `FileSystem` port implementation using the
   local filesystem.
+- `internal/adapters/metadata` — `MetadataReader` port implementation: standard
+  EXIF first, injectable normalised fallback second.
 - `internal/adapters/config` — `Configuration` port implementation storing JSON
   under the XDG config location.
 - `internal/ui` — Fyne detail view; reads **Entries** only through core.
@@ -74,6 +77,12 @@ on launch with `-folder`.
 
 - Core listing is driven through a fake `core.FileSystem`, asserting the visible
   **Entries** (order, Name, Type and human-readable Size).
+- Core metadata is driven through fake `core.MetadataReader` values, asserting
+  canonical fields, **Folder** classification, non-modal status, bounded and
+  cancellable workers, and the in-memory cache.
+- The metadata adapter is driven from a checked-in EXIF/RAW fixture corpus,
+  asserting canonical values, EXIF-first precedence, embedded-preview EXIF
+  being ignored, and graceful failures.
 - Core navigation is driven through the same fake, asserting breadcrumbs,
   Back/Forward/Up history, folder-tree children, cancellation of a blocked
   listing on navigation away, and discarding stale listings.
@@ -99,6 +108,14 @@ checked manually with the headless test driver.
   tree. `CanBack/CanForward/CanUp` drive the disabled button states.
 - `core.FileSystem` currently exposes `List`; add operations there rather than
   calling `os` from core or UI.
+- `core.NewExplorerWithMetadata(files, reader, workers)` wires
+  `core.MetadataReader`; `core.Entry.Metadata` holds all fifteen canonical
+  fields and `core.Entry.IsPhotoFolder` records classification.
+- `core.Metadata.FieldText(core.MetadataField)` renders a field for display;
+  Exposure Time is held in seconds and shown as a fraction.
+- `core.Explorer.Status()` is the non-modal metadata status message.
+- `metadata.New(metadata.WithRawFallback(reader))` supplies LibRaw-normalised
+  values; the default pure-Go TIFF subset is not a LibRaw decoder.
 - `core.Configuration.Load/Save` uses `core.Preferences{StartFolder}`.
 - Folder Size is the filesystem's stat size for now; background total-size
   calculation is a later ticket.
