@@ -63,6 +63,9 @@ func (x *XDG) Load(ctx context.Context) (core.Preferences, error) {
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return defaults, fmt.Errorf("parse preferences: %w", err)
 	}
+	// Detail profiles and sort are normalized against defaults. Preview state
+	// is optional in older files; nil fields mean defaults are applied by
+	// core.PreviewPanel.Load.
 	return core.NormalizePreferences(stored, defaults), nil
 }
 

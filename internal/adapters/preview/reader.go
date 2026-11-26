@@ -1,0 +1,208 @@
+// Package preview implements the core.Previewer port. By default it returns a
+// camera-embedded JPEG: the stored JPEG of an ordinary Photo, or the largest
+// valid embedded JPEG found in a camera RAW Photo. RAW development is an
+// explicit mode supplied by an optional developer adapter.
+package preview
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"os"
+	"path"
+	"strings"
+
+	"golang.org/x/image/webp"
+
+	"github.com/jvaltteri/photo-explorer/internal/core"
+)
+
+const (
+	// maxPreviewBytes bounds how much of a Photo is examined. Embedded JPEGs
+	// and ordinary images live at the start of the supported formats.
+	maxPreviewBytes = 64 << 20
+	maxJPEGCandidates = 16
+	jpegQuality       = 85
+)
+
+var (
+	// ErrDevelopmentUnavailable means no RAW developer was supplied to the
+	// adapter. Ticket 08 supplies one through WithDeveloper.
+	ErrDevelopmentUnavailable = errors.New("RAW development is not available in this build")
+	// ErrUnsupportedPreview means the Photo has no preview this adapter can
+	// produce. Core turns it into a placeholder and a non-modal status.
+	ErrUnsupportedPreview = errors.New("unsupported Photo preview")
+)
+
+// Adapter is the local Previewer. It reads Photo bytes and produces an
+// encoded JPEG; it never exposes a decoded image to core or UI.
+type Adapter struct {
+	developer core.Previewer
+}
+
+// Option configures an Adapter.
+type Option func(*Adapter)
+
+// WithDeveloper supplies a Previewer for PreviewDeveloped requests. With no
+// developer, such a request fails without disturbing the embedded preview.
+func WithDeveloper(developer core.Previewer) Option {
+	return func(a *Adapter) { a.developer = developer }
+}
+
+// New creates a preview Adapter that serves embedded JPEGs.
+func New(options ...Option) *Adapter {
+	adapter := &Adapter{}
+	for _, option := range options {
+		option(adapter)
+	}
+	return adapter
+}
+
+var _ core.Previewer = (*Adapter)(nil)
+
+// Render returns an encoded preview for one Photo. The zero Mode requests the
+// embedded JPEG. A failure leaves the caller to show a placeholder and report
+// a non-modal status message.
+func (a *Adapter) Render(ctx context.Context, request core.PreviewRequest) (core.PreviewImage, error) {
+	if err := ctx.Err(); err != nil {
+		return core.PreviewImage{}, err
+	}
+	mode := request.RequestedMode()
+	if mode == core.PreviewDeveloped {
+		if a.developer == nil {
+			return core.PreviewImage{}, ErrDevelopmentUnavailable
+		}
+		image, err := a.developer.Render(ctx, core.PreviewRequest{File: request.File, Mode: mode})
+		if err != nil {
+			return core.PreviewImage{}, fmt.Errorf("develop RAW Photo %s: %w", request.File.Name, err)
+		}
+		image.Mode = mode
+		return image, nil
+	}
+	if mode != core.PreviewEmbedded {
+		return core.PreviewImage{}, fmt.Errorf("unsupported preview mode %q", mode)
+	}
+	data, err := readPhoto(request.File.Path)
+	if err != nil {
+		return core.PreviewImage{}, err
+	}
+	encoded, err := embeddedJPEG(request.File.Name, data)
+	if err != nil {
+		return core.PreviewImage{}, err
+	}
+	return core.PreviewImage{Data: encoded, MIMEType: "image/jpeg", Mode: core.PreviewEmbedded}, nil
+}
+
+// embeddedJPEG returns the Photo's own JPEG for ordinary images, or the
+// largest decodable embedded JPEG for a camera RAW container.
+func embeddedJPEG(name string, data []byte) ([]byte, error) {
+	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	switch ext {
+	case "jpg", "jpeg":
+		decoded, consumed, err := decodeJPEG(data)
+		if err != nil {
+			return nil, fmt.Errorf("decode JPEG Photo %s: %w", name, err)
+		}
+		if decoded.Bounds().Empty() {
+			return nil, fmt.Errorf("JPEG Photo %s has no pixels", name)
+		}
+		return data[:consumed], nil
+	case "png", "gif", "webp", "cr2", "cr3", "nef", "arw", "dng", "raf", "rw2", "orf", "pef":
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedPreview, name)
+	}
+	if core.IsRawName(name) {
+		return largestEmbeddedJPEG(data)
+	}
+	decoded, err := decodeOrdinary(name, ext, data)
+	if err != nil {
+		return nil, err
+	}
+	return encodeJPEG(decoded)
+}
+
+// largestEmbeddedJPEG scans a RAW container for JPEG SOI markers and keeps the
+// largest marker that decodes as a JPEG. The scan avoids any RAW decoder in
+// this adapter; ticket 08 adds true RAW development separately.
+func largestEmbeddedJPEG(data []byte) ([]byte, error) {
+	marker := []byte{0xff, 0xd8, 0xff}
+	var best []byte
+	offset := 0
+	for attempts := 0; attempts < maxJPEGCandidates; attempts++ {
+		index := bytes.Index(data[offset:], marker)
+		if index < 0 {
+			break
+		}
+		start := offset + index
+		offset = start + len(marker)
+		decoded, consumed, err := decodeJPEG(data[start:])
+		if err != nil || decoded.Bounds().Empty() || consumed <= len(marker) {
+			continue
+		}
+		candidate := append([]byte(nil), data[start:start+consumed]...)
+		if len(candidate) > len(best) {
+			best = candidate
+		}
+	}
+	if best == nil {
+		return nil, fmt.Errorf("%w: no embedded JPEG in RAW Photo", ErrUnsupportedPreview)
+	}
+	return best, nil
+}
+
+func decodeJPEG(data []byte) (image.Image, int, error) {
+	reader := bytes.NewReader(data)
+	decoded, err := jpeg.Decode(reader)
+	if err != nil {
+		return nil, 0, err
+	}
+	return decoded, len(data) - reader.Len(), nil
+}
+
+func decodeOrdinary(name string, ext string, data []byte) (image.Image, error) {
+	var (
+		decoded image.Image
+		err     error
+	)
+	switch ext {
+	case "png":
+		decoded, err = png.Decode(bytes.NewReader(data))
+	case "gif":
+		decoded, err = gif.Decode(bytes.NewReader(data))
+	case "webp":
+		decoded, err = webp.Decode(bytes.NewReader(data))
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedPreview, name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("decode Photo %s: %w", name, err)
+	}
+	return decoded, nil
+}
+
+func encodeJPEG(decoded image.Image) ([]byte, error) {
+	var buffer bytes.Buffer
+	if err := jpeg.Encode(&buffer, decoded, &jpeg.Options{Quality: jpegQuality}); err != nil {
+		return nil, fmt.Errorf("encode JPEG preview: %w", err)
+	}
+	return buffer.Bytes(), nil
+}
+
+func readPhoto(location string) ([]byte, error) {
+	file, err := os.Open(location)
+	if err != nil {
+		return nil, fmt.Errorf("open Photo %q: %w", location, err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxPreviewBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read Photo %q: %w", location, err)
+	}
+	return data, nil
+}

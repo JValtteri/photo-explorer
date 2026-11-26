@@ -158,10 +158,6 @@ func (s *Shell) applyPreference(err error) {
 	s.rebuildPreferences()
 }
 
-func containsField(fields []core.MetadataField, field core.MetadataField) bool {
-	return fieldIndex(fields, field) >= 0
-}
-
 func fieldIndex(fields []core.MetadataField, field core.MetadataField) int {
 	for index, candidate := range fields {
 		if candidate == field {

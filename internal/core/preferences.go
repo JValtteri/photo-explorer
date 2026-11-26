@@ -181,6 +181,11 @@ func (e *Explorer) changePreferences(ctx context.Context, mutate func(*Preferenc
 		return nil
 	}
 	if e.config != nil {
+		latest, err := e.config.Load(ctx)
+		if err != nil {
+			return fmt.Errorf("load preferences before save: %w", err)
+		}
+		next = explorerPreferencesForSave(next, latest)
 		if err := e.config.Save(ctx, next); err != nil {
 			return fmt.Errorf("save preferences: %w", err)
 		}

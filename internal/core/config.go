@@ -65,12 +65,27 @@ var DefaultPhotoFolderFields = []MetadataField{
 	ExposureTimeField, ISOField, ApertureField, ResolutionField,
 }
 
-// Preferences is the persisted application state currently in use.
+// Preferences is the persisted application state currently in use. The
+// Explorer owns the detail profiles, widths, sort and start Folder; the
+// PreviewPanel owns the preview panel state and its own field lists.
 type Preferences struct {
-	StartFolder   string
+	StartFolder string
+
 	PhotoFolder   DetailProfile
 	RegularFolder DetailProfile
 	Sort          SortState
+
+	// PreviewOpen is nil until the user has chosen a panel state, so the panel
+	// starts open on a fresh install and a saved false survives a restart.
+	PreviewOpen *bool `json:",omitempty"`
+	// PreviewWidth is the panel width in logical pixels; zero means default.
+	PreviewWidth float32 `json:",omitempty"`
+
+	// PreviewPhotoFields and PreviewRegularFields are the preview panel's own
+	// ordered field lists. nil means the profile's default list; an explicitly
+	// emptied list is stored as [] and stays empty.
+	PreviewPhotoFields   []MetadataField `json:"PreviewPhotoFields"`
+	PreviewRegularFields []MetadataField `json:"PreviewRegularFields"`
 }
 
 // DefaultPreferences returns the preferences used when no saved state exists.
@@ -85,7 +100,8 @@ func DefaultPreferences(startFolder string) Preferences {
 
 // NormalizePreferences fills unset values from defaults. An explicitly empty
 // Fields slice is preserved: a user may hide every Metadata Field through
-// Preferences.
+// Preferences. Preview state is copied verbatim so the PreviewPanel can apply
+// its own defaults without a saved choice being mistaken for an unset one.
 func NormalizePreferences(prefs, defaults Preferences) Preferences {
 	normalized := defaults
 	if prefs.StartFolder != "" {
@@ -96,6 +112,10 @@ func NormalizePreferences(prefs, defaults Preferences) Preferences {
 	if prefs.Sort.Direction <= SortDescending && prefs.Sort.Direction != SortDefault && validField(prefs.Sort.Field) {
 		normalized.Sort = prefs.Sort
 	}
+	normalized.PreviewOpen = cloneBoolPtr(prefs.PreviewOpen)
+	normalized.PreviewWidth = prefs.PreviewWidth
+	normalized.PreviewPhotoFields = cloneFields(prefs.PreviewPhotoFields)
+	normalized.PreviewRegularFields = cloneFields(prefs.PreviewRegularFields)
 	return normalized
 }
 
@@ -156,11 +176,44 @@ func clonePreferences(prefs Preferences) Preferences {
 	clone := prefs
 	clone.PhotoFolder = cloneDetailProfile(prefs.PhotoFolder)
 	clone.RegularFolder = cloneDetailProfile(prefs.RegularFolder)
+	clone.PreviewOpen = cloneBoolPtr(prefs.PreviewOpen)
+	clone.PreviewPhotoFields = cloneFields(prefs.PreviewPhotoFields)
+	clone.PreviewRegularFields = cloneFields(prefs.PreviewRegularFields)
 	return clone
 }
 
+// explorerPreferencesForSave carries Explorer-owned fields into the latest
+// stored snapshot. The PreviewPanel owns the preview fields in that snapshot,
+// so saving one side must not restore a stale copy of the other.
+func explorerPreferencesForSave(current, latest Preferences) Preferences {
+	latest.StartFolder = current.StartFolder
+	latest.PhotoFolder = cloneDetailProfile(current.PhotoFolder)
+	latest.RegularFolder = cloneDetailProfile(current.RegularFolder)
+	latest.Sort = current.Sort
+	return latest
+}
+
+// previewPreferencesForSave carries PreviewPanel-owned fields into the latest
+// stored snapshot while keeping the detail profiles, widths, sort and start
+// Folder that the Explorer last saved.
+func previewPreferencesForSave(current, latest Preferences) Preferences {
+	latest.PreviewOpen = cloneBoolPtr(current.PreviewOpen)
+	latest.PreviewWidth = current.PreviewWidth
+	latest.PreviewPhotoFields = cloneFields(current.PreviewPhotoFields)
+	latest.PreviewRegularFields = cloneFields(current.PreviewRegularFields)
+	return latest
+}
+
+func cloneBoolPtr(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
 func cloneDetailProfile(profile DetailProfile) DetailProfile {
-	clone := DetailProfile{Fields: append([]MetadataField(nil), profile.Fields...)}
+	clone := DetailProfile{Fields: cloneFields(profile.Fields)}
 	if profile.Widths != nil {
 		clone.Widths = make(map[MetadataField]int, len(profile.Widths))
 		for field, width := range profile.Widths {
