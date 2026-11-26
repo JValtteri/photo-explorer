@@ -5,6 +5,7 @@ package localfs
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -46,18 +47,48 @@ func (f *FileSystem) List(ctx context.Context, folder string) ([]core.FileInfo, 
 			return nil, fmt.Errorf("stat entry %q: %w", dirEntry.Name(), err)
 		}
 		location := filepath.Join(folder, dirEntry.Name())
-		infos = append(infos, core.FileInfo{
-			Name:        dirEntry.Name(),
-			Path:        location,
-			IsFolder:    dirEntry.IsDir(),
-			Size:        info.Size(),
-			Created:     birthTime(location),
-			Modified:    info.ModTime(),
-			Owner:       owner(info),
-			Permissions: info.Mode().String(),
-		})
+		infos = append(infos, describe(location, dirEntry.Name(), info))
 	}
 	return infos, nil
+}
+
+// Stat describes one local Entry. Created is blank when statx has no birth
+// time; an inode change time is never reported as a creation time.
+func (f *FileSystem) Stat(ctx context.Context, p string) (core.FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return core.FileInfo{}, err
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return core.FileInfo{}, fmt.Errorf("stat Entry %q: %w", p, err)
+	}
+	return describe(p, filepath.Base(p), info), nil
+}
+
+// Open returns a reader for one local Entry. The local adapter is the only
+// place in the app that opens a browsed File on the operating system.
+func (f *FileSystem) Open(ctx context.Context, p string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	file, err := os.Open(p)
+	if err != nil {
+		return nil, fmt.Errorf("open Entry %q: %w", p, err)
+	}
+	return file, nil
+}
+
+func describe(location, name string, info os.FileInfo) core.FileInfo {
+	return core.FileInfo{
+		Name:        name,
+		Path:        location,
+		IsFolder:    info.IsDir(),
+		Size:        info.Size(),
+		Created:     birthTime(location),
+		Modified:    info.ModTime(),
+		Owner:       owner(info),
+		Permissions: info.Mode().String(),
+	}
 }
 
 // birthTime uses statx so a missing birth time is left blank rather than

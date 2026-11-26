@@ -24,20 +24,6 @@ func (systemClock) AfterFunc(d time.Duration, f func()) Timer {
 	return time.AfterFunc(d, f)
 }
 
-// ExplorerOption configures an Explorer at construction time.
-type ExplorerOption func(*Explorer)
-
-// WithFolderSizeGrace sets how long a Folder size scan survives navigation
-// away before it is cancelled. The default is five seconds.
-func WithFolderSizeGrace(d time.Duration) ExplorerOption {
-	return func(e *Explorer) { e.grace = d }
-}
-
-// WithClock supplies the timer used for the Folder size grace period.
-func WithClock(clock Clock) ExplorerOption {
-	return func(e *Explorer) { e.clock = clock }
-}
-
 type folderScan struct {
 	state      FolderSizeState
 	size       int64

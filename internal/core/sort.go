@@ -7,13 +7,31 @@ import (
 	"time"
 )
 
+// SortDirection is the direction of a single-field detail sort. SortDefault
+// restores the familiar folders-first, case-insensitive Name order.
+type SortDirection uint8
+
+const (
+	SortDefault SortDirection = iota
+	SortAscending
+	SortDescending
+)
+
+// SortState is the current detail-view sort. Field is ignored when Direction
+// is SortDefault.
+type SortState struct {
+	Field     MetadataField
+	Direction SortDirection
+}
+
 // SortEntries returns a copy of entries in the requested order. The default
 // order groups Folders before Files and sorts each group by Name
-// case-insensitively. Explicit sorts use canonical values, put missing values
-// last in both directions, and fall back to the default order for ties.
+// case-insensitively. Explicit sorts keep Folders grouped before Files, use
+// canonical values, put missing values last in both directions, and fall back
+// to the default order for ties.
 func SortEntries(entries []Entry, state SortState) []Entry {
 	sorted := append([]Entry(nil), entries...)
-	if state.Direction == SortDefault || !validField(state.Field) {
+	if state.Direction == SortDefault || !IsKnownField(state.Field) {
 		sort.SliceStable(sorted, func(i, j int) bool {
 			return compareDefault(sorted[i], sorted[j]) < 0
 		})
@@ -26,6 +44,11 @@ func SortEntries(entries []Entry, state SortState) []Entry {
 }
 
 func compareFields(left, right Entry, field MetadataField, direction SortDirection) int {
+	// Folders stay grouped before Files in every sort direction, just as in
+	// the default order. The direction applies only within a group.
+	if left.Kind != right.Kind {
+		return compareDefault(left, right)
+	}
 	leftValue := left.Metadata.Value(field)
 	rightValue := right.Metadata.Value(field)
 	if leftValue == nil && rightValue == nil {

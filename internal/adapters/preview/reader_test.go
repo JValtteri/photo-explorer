@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
@@ -35,7 +36,7 @@ func localFixture(name string) core.FileInfo {
 }
 
 func TestEmbeddedPreviewExtractsCameraJPEGFromRAWPhoto(t *testing.T) {
-	got, err := preview.New().Render(context.Background(), core.PreviewRequest{
+	got, err := preview.New(localfs.New()).Render(context.Background(), core.PreviewRequest{
 		File: metadataFixture("RAW_CANON_R6.CR3"),
 		Mode: core.PreviewEmbedded,
 	})

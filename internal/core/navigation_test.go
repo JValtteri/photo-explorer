@@ -4,84 +4,17 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
-type navigationFileSystem struct {
-	mu           sync.Mutex
-	infos        map[string][]core.FileInfo
-	lists        []string
-	blockFolder  string
-	started      chan string
-	release      chan struct{}
-	ignoreCancel bool
-	cancelled    chan string
-}
-
-func (f *navigationFileSystem) List(ctx context.Context, folder string) ([]core.FileInfo, error) {
-	if folder == f.blockFolder && f.started != nil {
-		f.started <- folder
-		if f.ignoreCancel {
-			<-f.release
-		} else {
-			<-ctx.Done()
-			if f.cancelled != nil {
-				f.cancelled <- folder
-			}
-			return nil, ctx.Err()
-		}
-	}
-	f.mu.Lock()
-	f.lists = append(f.lists, folder)
-	infos := append([]core.FileInfo(nil), f.infos[folder]...)
-	f.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return infos, nil
-}
-
-func (f *navigationFileSystem) Mkdir(context.Context, string, string) error {
-	return errors.New("unexpected Mkdir in navigation test")
-}
-
-func (f *navigationFileSystem) Create(context.Context, string, string) error {
-	return errors.New("unexpected Create in navigation test")
-}
-
-func (f *navigationFileSystem) Rename(context.Context, string, string) error {
-	return errors.New("unexpected Rename in navigation test")
-}
-
-func (f *navigationFileSystem) Copy(context.Context, []string, string) error {
-	return errors.New("unexpected Copy in navigation test")
-}
-
-func (f *navigationFileSystem) Move(context.Context, []string, string) error {
-	return errors.New("unexpected Move in navigation test")
-}
-
-func (f *navigationFileSystem) TrashAvailable(context.Context, string) (bool, error) {
-	return false, errors.New("unexpected TrashAvailable in navigation test")
-}
-
-func (f *navigationFileSystem) Trash(context.Context, []string) error {
-	return errors.New("unexpected Trash in navigation test")
-}
-
-func (f *navigationFileSystem) Delete(context.Context, string) error {
-	return errors.New("unexpected Delete in navigation test")
-}
-
 func TestExplorerOpenBuildsBreadcrumbsAndShowsEntries(t *testing.T) {
-	files := &navigationFileSystem{infos: map[string][]core.FileInfo{
+	files := &testFS{listings: map[string][]core.FileInfo{
 		"/photos/holiday": {{Name: "Raw.CR2", Path: "/photos/holiday/Raw.CR2", Size: 4096}},
 	}}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 
 	entries, err := explorer.Open(context.Background(), "/photos/holiday")
 	if err != nil {
@@ -108,7 +41,7 @@ func TestExplorerOpenBuildsBreadcrumbsAndShowsEntries(t *testing.T) {
 }
 
 func TestExplorerChildFoldersListsOnlyFoldersAndCanBeSelected(t *testing.T) {
-	files := &navigationFileSystem{infos: map[string][]core.FileInfo{
+	files := &testFS{listings: map[string][]core.FileInfo{
 		"/photos": {
 			{Name: "notes.txt", Path: "/photos/notes.txt"},
 			{Name: "B", Path: "/photos/B", IsFolder: true},
@@ -116,7 +49,7 @@ func TestExplorerChildFoldersListsOnlyFoldersAndCanBeSelected(t *testing.T) {
 		},
 		"/photos/a": {{Name: "nested.txt", Path: "/photos/a/nested.txt"}},
 	}}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -126,7 +59,7 @@ func TestExplorerChildFoldersListsOnlyFoldersAndCanBeSelected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ChildFolders: %v", err)
 	}
-	want := []core.FolderNode{
+	want := []core.ChildFolder{
 		{Name: "a", Path: "/photos/a"},
 		{Name: "B", Path: "/photos/B"},
 	}
@@ -147,13 +80,13 @@ func TestExplorerChildFoldersListsOnlyFoldersAndCanBeSelected(t *testing.T) {
 }
 
 func TestExplorerNavigateBackForwardAndUpUpdateEntriesAndHistory(t *testing.T) {
-	files := &navigationFileSystem{infos: map[string][]core.FileInfo{
+	files := &testFS{listings: map[string][]core.FileInfo{
 		"/":                   {{Name: "photos", Path: "/photos", IsFolder: true}},
 		"/photos":             {{Name: "holiday", Path: "/photos/holiday", IsFolder: true}},
 		"/photos/holiday":     {{Name: "raw", Path: "/photos/holiday/raw", IsFolder: true}},
 		"/photos/holiday/raw": {{Name: "Raw.CR2", Path: "/photos/holiday/raw/Raw.CR2"}},
 	}}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 
 	if _, err := explorer.Back(ctx); !errors.Is(err, core.ErrNoBack) {
@@ -249,8 +182,8 @@ func TestExplorerNavigateBackForwardAndUpUpdateEntriesAndHistory(t *testing.T) {
 }
 
 func TestExplorerNavigationCancelsListingForPreviousFolder(t *testing.T) {
-	files := &navigationFileSystem{
-		infos: map[string][]core.FileInfo{
+	files := &testFS{
+		listings: map[string][]core.FileInfo{
 			"/start": {{Name: "start.txt", Path: "/start/start.txt"}},
 			"/other": {{Name: "other.txt", Path: "/other/other.txt"}},
 			"/slow":  {{Name: "slow.txt", Path: "/slow/slow.txt"}},
@@ -259,7 +192,7 @@ func TestExplorerNavigationCancelsListingForPreviousFolder(t *testing.T) {
 		started:     make(chan string, 1),
 		cancelled:   make(chan string, 1),
 	}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/start"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -301,8 +234,8 @@ func TestExplorerNavigationCancelsListingForPreviousFolder(t *testing.T) {
 }
 
 func TestExplorerNavigationDiscardsStaleListingFromPreviousFolder(t *testing.T) {
-	files := &navigationFileSystem{
-		infos: map[string][]core.FileInfo{
+	files := &testFS{
+		listings: map[string][]core.FileInfo{
 			"/start": {{Name: "start.txt", Path: "/start/start.txt"}},
 			"/other": {{Name: "other.txt", Path: "/other/other.txt"}},
 			"/slow":  {{Name: "slow.txt", Path: "/slow/slow.txt"}},
@@ -312,7 +245,7 @@ func TestExplorerNavigationDiscardsStaleListingFromPreviousFolder(t *testing.T) 
 		release:      make(chan struct{}),
 		ignoreCancel: true,
 	}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/start"); err != nil {
 		t.Fatalf("Open: %v", err)

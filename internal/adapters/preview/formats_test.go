@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview/raw"
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -17,7 +18,7 @@ import (
 func TestEmbeddedPreviewRendersOrdinaryPhotosAsJPEG(t *testing.T) {
 	for _, name := range []string{"plain.jpg", "gradient.png", "gradient.gif", "gradient.webp"} {
 		t.Run(name, func(t *testing.T) {
-			got, err := preview.New().Render(context.Background(), core.PreviewRequest{
+			got, err := preview.New(localfs.New()).Render(context.Background(), core.PreviewRequest{
 				File: localFixture(name),
 				Mode: core.PreviewEmbedded,
 			})
@@ -44,7 +45,7 @@ func TestEmbeddedPreviewRendersOrdinaryPhotosAsJPEG(t *testing.T) {
 func TestEmbeddedPreviewFailsGracefullyForUnsupportedAndCorruptPhotos(t *testing.T) {
 	for _, name := range []string{"notes.txt", "corrupt.jpg"} {
 		t.Run(name, func(t *testing.T) {
-			got, err := preview.New().Render(context.Background(), core.PreviewRequest{File: localFixture(name)})
+			got, err := preview.New(localfs.New()).Render(context.Background(), core.PreviewRequest{File: localFixture(name)})
 			if err == nil {
 				t.Fatalf("Render succeeded for %s: %+v", name, got)
 			}
@@ -72,7 +73,7 @@ func (d *stubDeveloper) Render(_ context.Context, request core.PreviewRequest) (
 
 func TestDevelopedPreviewUsesInjectedDeveloperAndKeepsMode(t *testing.T) {
 	developer := &stubDeveloper{}
-	got, err := preview.New(preview.WithDeveloper(developer)).Render(context.Background(), core.PreviewRequest{
+	got, err := preview.New(localfs.New(), preview.WithDeveloper(developer)).Render(context.Background(), core.PreviewRequest{
 		File: metadataFixture("RAW_CANON_R6.CR3"),
 		Mode: core.PreviewDeveloped,
 	})
@@ -91,7 +92,7 @@ func TestDevelopedPreviewUsesInjectedDeveloperAndKeepsMode(t *testing.T) {
 }
 
 func TestDevelopedPreviewIsUnavailableWithoutDeveloper(t *testing.T) {
-	got, err := preview.New().Render(context.Background(), core.PreviewRequest{
+	got, err := preview.New(localfs.New()).Render(context.Background(), core.PreviewRequest{
 		File: metadataFixture("RAW_CANON_R6.CR3"),
 		Mode: core.PreviewDeveloped,
 	})
@@ -104,7 +105,7 @@ func TestDevelopedPreviewIsUnavailableWithoutDeveloper(t *testing.T) {
 }
 
 func TestPreviewAdapterWithLibRawDeveloperDevelopsRAWWithoutChangingOrdinaryPreviews(t *testing.T) {
-	adapter := preview.New(preview.WithDeveloper(raw.New()))
+	adapter := preview.New(localfs.New(), preview.WithDeveloper(raw.New(localfs.New())))
 	ctx := context.Background()
 
 	developed, err := adapter.Render(ctx, core.PreviewRequest{

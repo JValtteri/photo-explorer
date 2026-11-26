@@ -10,17 +10,14 @@ import (
 
 func TestExplorerAndPreviewPanelShareOneConfiguration(t *testing.T) {
 	ctx := context.Background()
-	files := fakeFileSystem{infos: []core.FileInfo{{Name: "photo.jpg", Path: "/p/photo.jpg"}}}
+	files := &testFS{flat: []core.FileInfo{{Name: "photo.jpg", Path: "/p/photo.jpg"}}}
 	reader := metadataReaderFunc(func(context.Context, core.FileInfo) (core.Metadata, error) {
 		return core.Metadata{Camera: "Canon EOS R6"}, nil
 	})
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(ctx, files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(ctx, files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	panel := core.NewPreviewPanel(nil, config)
 	if err := panel.Load(ctx); err != nil {
@@ -70,10 +67,7 @@ func TestExplorerAndPreviewPanelShareOneConfiguration(t *testing.T) {
 		t.Errorf("persisted preview width: got %v, want 380", got)
 	}
 
-	restarted, err := core.NewExplorerWithOptions(ctx, files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	restarted, err := core.NewExplorer(ctx, files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
 		t.Fatalf("restart explorer: %v", err)
 	}

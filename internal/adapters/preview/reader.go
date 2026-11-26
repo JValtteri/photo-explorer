@@ -14,7 +14,6 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
-	"os"
 	"path"
 	"strings"
 
@@ -26,7 +25,7 @@ import (
 const (
 	// maxPreviewBytes bounds how much of a Photo is examined. Embedded JPEGs
 	// and ordinary images live at the start of the supported formats.
-	maxPreviewBytes = 64 << 20
+	maxPreviewBytes   = 64 << 20
 	maxJPEGCandidates = 16
 	jpegQuality       = 85
 )
@@ -40,10 +39,13 @@ var (
 	ErrUnsupportedPreview = errors.New("unsupported Photo preview")
 )
 
-// Adapter is the local Previewer. It reads Photo bytes and produces an
-// encoded JPEG; it never exposes a decoded image to core or UI.
+// Adapter is the local Previewer. It reads Photo bytes through the
+// FileSystem port and produces an encoded JPEG; it never exposes a decoded
+// image to core or UI. Successful previews are cached in a bounded LRU.
 type Adapter struct {
+	files     core.FileSystem
 	developer core.Previewer
+	cache     *thumbnailCache
 }
 
 // Option configures an Adapter.
@@ -55,9 +57,16 @@ func WithDeveloper(developer core.Previewer) Option {
 	return func(a *Adapter) { a.developer = developer }
 }
 
-// New creates a preview Adapter that serves embedded JPEGs.
-func New(options ...Option) *Adapter {
-	adapter := &Adapter{}
+// WithCacheEntries overrides the bounded LRU cache size. It is primarily used
+// by adapter tests to observe eviction without holding many fixtures.
+func WithCacheEntries(entries int) Option {
+	return func(a *Adapter) { a.cache = newThumbnailCache(entries) }
+}
+
+// New creates a preview Adapter that serves embedded JPEGs through the
+// injected FileSystem port.
+func New(files core.FileSystem, options ...Option) *Adapter {
+	adapter := &Adapter{files: files, cache: newThumbnailCache(DefaultCacheEntries)}
 	for _, option := range options {
 		option(adapter)
 	}
@@ -74,29 +83,49 @@ func (a *Adapter) Render(ctx context.Context, request core.PreviewRequest) (core
 		return core.PreviewImage{}, err
 	}
 	mode := request.RequestedMode()
+	if mode == core.PreviewDeveloped && a.developer == nil {
+		return core.PreviewImage{}, ErrDevelopmentUnavailable
+	}
+	if mode != core.PreviewEmbedded && mode != core.PreviewDeveloped {
+		return core.PreviewImage{}, fmt.Errorf("unsupported preview mode %q", mode)
+	}
+	if a.files == nil {
+		return core.PreviewImage{}, fmt.Errorf("preview FileSystem is not configured for %q", request.File.Path)
+	}
+	info, err := a.files.Stat(ctx, request.File.Path)
+	if err != nil {
+		return core.PreviewImage{}, fmt.Errorf("stat Photo %q: %w", request.File.Path, err)
+	}
+	key := cacheKey{
+		Path:     request.File.Path,
+		Size:     info.Size,
+		Modified: info.Modified.UnixNano(),
+		Mode:     mode,
+	}
+	if cached, ok := a.cache.get(key); ok {
+		return cached, nil
+	}
+
+	var image core.PreviewImage
 	if mode == core.PreviewDeveloped {
-		if a.developer == nil {
-			return core.PreviewImage{}, ErrDevelopmentUnavailable
-		}
-		image, err := a.developer.Render(ctx, core.PreviewRequest{File: request.File, Mode: mode})
+		image, err = a.developer.Render(ctx, core.PreviewRequest{File: request.File, Mode: mode})
 		if err != nil {
 			return core.PreviewImage{}, fmt.Errorf("develop RAW Photo %s: %w", request.File.Name, err)
 		}
 		image.Mode = mode
-		return image, nil
+	} else {
+		data, err := readPhoto(ctx, a.files, request.File.Path)
+		if err != nil {
+			return core.PreviewImage{}, err
+		}
+		encoded, err := embeddedJPEG(request.File.Name, data)
+		if err != nil {
+			return core.PreviewImage{}, err
+		}
+		image = core.PreviewImage{Data: encoded, MIMEType: "image/jpeg", Mode: core.PreviewEmbedded}
 	}
-	if mode != core.PreviewEmbedded {
-		return core.PreviewImage{}, fmt.Errorf("unsupported preview mode %q", mode)
-	}
-	data, err := readPhoto(request.File.Path)
-	if err != nil {
-		return core.PreviewImage{}, err
-	}
-	encoded, err := embeddedJPEG(request.File.Name, data)
-	if err != nil {
-		return core.PreviewImage{}, err
-	}
-	return core.PreviewImage{Data: encoded, MIMEType: "image/jpeg", Mode: core.PreviewEmbedded}, nil
+	a.cache.put(key, image)
+	return cloneImage(image), nil
 }
 
 // embeddedJPEG returns the Photo's own JPEG for ordinary images, or the
@@ -194,13 +223,16 @@ func encodeJPEG(decoded image.Image) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-func readPhoto(location string) ([]byte, error) {
-	file, err := os.Open(location)
+func readPhoto(ctx context.Context, files core.FileSystem, location string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	reader, err := files.Open(ctx, location)
 	if err != nil {
 		return nil, fmt.Errorf("open Photo %q: %w", location, err)
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxPreviewBytes))
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, maxPreviewBytes))
 	if err != nil {
 		return nil, fmt.Errorf("read Photo %q: %w", location, err)
 	}

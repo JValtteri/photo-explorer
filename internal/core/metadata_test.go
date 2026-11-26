@@ -30,7 +30,7 @@ func TestExplorerShowsCommonAndPhotoMetadataFields(t *testing.T) {
 	created := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	modified := time.Date(2024, 6, 7, 8, 9, 10, 0, time.UTC)
 	taken := time.Date(2023, 4, 5, 6, 7, 8, 0, time.UTC)
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{
 			Name: "holiday.jpg", Path: "/photos/holiday.jpg", Size: 2048,
 			Created: created, Modified: modified, Owner: "valtteri", Permissions: "-rw-r--r--",
@@ -49,7 +49,7 @@ func TestExplorerShowsCommonAndPhotoMetadataFields(t *testing.T) {
 		Resolution:   core.Resolution{Width: 4000, Height: 3000},
 	}}
 
-	entries, err := core.NewExplorerWithMetadata(files, reader, 2).ListFolder(context.Background(), "/photos")
+	entries, err := mustExplorer(t, files, core.WithMetadataReader(reader), core.WithMetadataWorkers(2)).ListFolder(context.Background(), "/photos")
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)
 	}

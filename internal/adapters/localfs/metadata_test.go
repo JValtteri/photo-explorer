@@ -37,7 +37,12 @@ func TestLocalFileSystemProvidesCommonFileFields(t *testing.T) {
 
 func TestExplorerReadsFixtureMetadataThroughBothAdapters(t *testing.T) {
 	folder := filepath.Join("..", "metadata", "testdata", "fixtures")
-	explorer := core.NewExplorerWithMetadata(localfs.New(), metadata.New(), 4)
+	files := localfs.New()
+	explorer, err := core.NewExplorer(context.Background(), files,
+		core.WithMetadataReader(metadata.New(files)), core.WithMetadataWorkers(4))
+	if err != nil {
+		t.Fatalf("NewExplorer: %v", err)
+	}
 	entries, err := explorer.ListFolder(context.Background(), folder)
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)

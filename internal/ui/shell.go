@@ -66,10 +66,9 @@ type Shell struct {
 	treeShown    bool
 	navSeq       atomic.Uint64
 
-	panel      *core.PreviewPanel
-	previewSeq atomic.Uint64
+	panel *core.PreviewPanel
 
-	previewSplit         *container.Split
+	previewSplit         *trackingSplit
 	previewContent       *fyne.Container
 	previewToggleButton  *widget.Button
 	previewDevelopButton *widget.Button
@@ -83,20 +82,33 @@ type Shell struct {
 	previewPhotoProfile  bool
 }
 
-// NewShell opens a start Folder through core and builds its detail view with
-// breadcrumb, history, folder-tree, sorting and preferences controls. It
-// delegates to NewShellWithPreview with no preview adapter.
-func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*Shell, error) {
-	return NewShellWithPreview(ctx, explorer, nil, folder)
+// ShellOption configures a Shell. Named options keep the constructor stable
+// as the UI gains optional chrome such as the preview panel.
+type ShellOption func(*shellSettings)
+
+type shellSettings struct {
+	preview *core.PreviewPanel
 }
 
-// NewShellWithPreview builds the detail view and a collapsible preview panel.
-// The panel is the only consumer of the core.PreviewPanel in the UI.
-func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *core.PreviewPanel, folder string) (*Shell, error) {
+// WithPreviewPanel attaches a core preview panel. Without it the shell still
+// works, but shows a placeholder instead of Photo previews.
+func WithPreviewPanel(panel *core.PreviewPanel) ShellOption {
+	return func(settings *shellSettings) { settings.preview = panel }
+}
+
+// NewShell opens a start Folder through core and builds the detail view with
+// breadcrumb, history, folder-tree, sorting, preferences and an optional
+// collapsible preview panel.
+func NewShell(ctx context.Context, explorer *core.Explorer, folder string, options ...ShellOption) (*Shell, error) {
+	settings := shellSettings{}
+	for _, option := range options {
+		option(&settings)
+	}
 	entries, err := explorer.Open(ctx, folder)
 	if err != nil {
 		return nil, err
 	}
+	preview := settings.preview
 	if preview == nil {
 		preview = core.NewPreviewPanel(nil, nil)
 	}
@@ -130,7 +142,7 @@ func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *
 	shell.split = container.NewHSplit(shell.tree, shell.table)
 	shell.split.Offset = 0.22
 	shell.newPreview()
-	shell.previewSplit = container.NewHSplit(shell.split, shell.previewContent)
+	shell.previewSplit = newTrackingSplit(shell, shell.split, shell.previewContent)
 	shell.applyPreviewLayout()
 	shell.refreshNavigation()
 
@@ -197,7 +209,6 @@ func (s *Shell) newTable() {
 	}
 	s.table.OnUnselected = func(widget.TableCellID) {
 		s.clearSelection()
-		s.previewSeq.Add(1)
 		s.clearPreview()
 		s.refreshNavigation()
 	}
@@ -228,7 +239,6 @@ func (s *Shell) sortBy(field core.MetadataField) {
 	// Row numbers now refer to different Entries, so drop the old selection
 	// and its preview instead of showing metadata for the wrong Photo.
 	s.clearSelection()
-	s.previewSeq.Add(1)
 	s.clearPreview()
 	s.table.UnselectAll()
 	s.table.Refresh()
@@ -389,7 +399,6 @@ func (s *Shell) toggleSelectAll() {
 	}
 	selected := s.selectedEntries()
 	if len(selected) == 0 {
-		s.previewSeq.Add(1)
 		s.clearPreview()
 	} else {
 		s.focusSelection(selected, s.photoFolderFor(selected[0]))
@@ -415,21 +424,27 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 			if seq != s.navSeq.Load() {
 				return
 			}
-			s.entries = entries
-			s.clearSelection()
-			s.status.SetText(s.explorer.Status())
-			s.refreshColumns()
-			s.previewSeq.Add(1)
-			s.clearPreview()
-			s.table.UnselectAll()
-			s.table.Refresh()
-			s.refreshStatus()
-			s.treeChildren = make(map[string][]widget.TreeNodeID)
-			s.treeNames = make(map[string]string)
-			s.tree.Refresh()
-			s.refreshNavigation()
+			s.applyEntries(entries)
 		})
 	}()
+}
+
+// applyEntries is the single post-navigation and post-operation refresh
+// sequence. Every command that replaces the visible Entries uses it so the
+// table, status, selection, preview and folder tree cannot drift apart.
+func (s *Shell) applyEntries(entries []core.Entry) {
+	s.entries = entries
+	s.clearSelection()
+	s.status.SetText(s.explorer.Status())
+	s.refreshColumns()
+	s.clearPreview()
+	s.table.UnselectAll()
+	s.table.Refresh()
+	s.refreshStatus()
+	s.treeChildren = make(map[string][]widget.TreeNodeID)
+	s.treeNames = make(map[string]string)
+	s.tree.Refresh()
+	s.refreshNavigation()
 }
 
 // Status returns the non-modal metadata status message.

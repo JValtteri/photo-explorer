@@ -23,7 +23,7 @@ func (e *Explorer) CurrentSort() SortState {
 // ClickFieldHeader cycles a displayed Metadata Field through ascending,
 // descending and the default order, persisting each state.
 func (e *Explorer) ClickFieldHeader(ctx context.Context, field MetadataField) error {
-	if !validField(field) {
+	if !IsKnownField(field) {
 		return fmt.Errorf("unknown Metadata Field %q", field)
 	}
 	return e.changePreferences(ctx, func(prefs *Preferences) bool {
@@ -37,6 +37,15 @@ func (e *Explorer) ClickFieldHeader(ctx context.Context, field MetadataField) er
 		}
 		return true
 	})
+}
+
+// IsPhotoFolder reports the core classification of the current Folder. It lets
+// the preview panel choose its profile without re-deriving the answer from the
+// visible Entries in the UI.
+func (e *Explorer) IsPhotoFolder() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.folderIsPhoto
 }
 
 // CurrentProfile is the detail profile selected by the current Folder's
@@ -87,7 +96,7 @@ func (e *Explorer) SetProfileFields(ctx context.Context, profile FolderProfile, 
 	}
 	return e.changePreferences(ctx, func(prefs *Preferences) bool {
 		detail := detailProfile(prefs, profile)
-		next := validFields(fields)
+		next := ValidateFields(fields)
 		if reflect.DeepEqual(detail.Fields, next) {
 			return false
 		}
@@ -104,7 +113,7 @@ func (e *Explorer) MoveProfileField(ctx context.Context, profile FolderProfile, 
 	}
 	return e.changePreferences(ctx, func(prefs *Preferences) bool {
 		fields := detailProfile(prefs, profile).Fields
-		from := fieldIndex(fields, field)
+		from := FieldIndex(fields, field)
 		if from < 0 {
 			return false
 		}
@@ -117,12 +126,12 @@ func (e *Explorer) MoveProfileField(ctx context.Context, profile FolderProfile, 
 	})
 }
 
-// SetFieldWidth stores a column width in pixels for one Metadata Field.
+// SetFieldWidth stores a detail-view width in pixels for one Metadata Field.
 func (e *Explorer) SetFieldWidth(ctx context.Context, profile FolderProfile, field MetadataField, width int) error {
 	if !validProfile(profile) {
 		return fmt.Errorf("unknown Folder profile %q", profile)
 	}
-	if !validField(field) {
+	if !IsKnownField(field) {
 		return fmt.Errorf("unknown Metadata Field %q", field)
 	}
 	return e.changePreferences(ctx, func(prefs *Preferences) bool {
@@ -162,15 +171,6 @@ func validProfile(profile FolderProfile) bool {
 	return profile == PhotoFolderProfile || profile == RegularFolderProfile
 }
 
-func fieldIndex(fields []MetadataField, field MetadataField) int {
-	for index, candidate := range fields {
-		if candidate == field {
-			return index
-		}
-	}
-	return -1
-}
-
 // changePreferences persists a preference mutation before committing it to
 // the in-memory state, so a failed save leaves the visible view unchanged.
 func (e *Explorer) changePreferences(ctx context.Context, mutate func(*Preferences) bool) error {
@@ -180,15 +180,8 @@ func (e *Explorer) changePreferences(ctx context.Context, mutate func(*Preferenc
 	if !mutate(&next) {
 		return nil
 	}
-	if e.config != nil {
-		latest, err := e.config.Load(ctx)
-		if err != nil {
-			return fmt.Errorf("load preferences before save: %w", err)
-		}
-		next = explorerPreferencesForSave(next, latest)
-		if err := e.config.Save(ctx, next); err != nil {
-			return fmt.Errorf("save preferences: %w", err)
-		}
+	if err := savePreferences(ctx, e.config, next, mergeExplorerPreferences); err != nil {
+		return err
 	}
 	e.prefs = next
 	e.entries = SortEntries(e.entries, e.prefs.Sort)

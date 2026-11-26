@@ -2,94 +2,12 @@ package core_test
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
-
-// statusFileSystem is a deterministic FileSystem for status-bar tests. Later
-// tests add per-Folder blocking without changing the fake's public shape.
-type statusFileSystem struct {
-	mu          sync.Mutex
-	infos       map[string][]core.FileInfo
-	calls       map[string]int
-	blockFolder string
-	started     chan string
-	release     chan struct{}
-	cancelled   chan string
-}
-
-func (f *statusFileSystem) List(ctx context.Context, folder string) ([]core.FileInfo, error) {
-	f.mu.Lock()
-	if f.calls == nil {
-		f.calls = make(map[string]int)
-	}
-	f.calls[folder]++
-	f.mu.Unlock()
-
-	if folder == f.blockFolder && f.started != nil {
-		select {
-		case f.started <- folder:
-		default:
-		}
-		select {
-		case <-f.release:
-		case <-ctx.Done():
-			if f.cancelled != nil {
-				select {
-				case f.cancelled <- folder:
-				default:
-				}
-			}
-			return nil, ctx.Err()
-		}
-	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]core.FileInfo(nil), f.infos[folder]...), nil
-}
-
-func (f *statusFileSystem) Mkdir(context.Context, string, string) error {
-	return errors.New("unexpected Mkdir in status test")
-}
-
-func (f *statusFileSystem) Create(context.Context, string, string) error {
-	return errors.New("unexpected Create in status test")
-}
-
-func (f *statusFileSystem) Rename(context.Context, string, string) error {
-	return errors.New("unexpected Rename in status test")
-}
-
-func (f *statusFileSystem) Copy(context.Context, []string, string) error {
-	return errors.New("unexpected Copy in status test")
-}
-
-func (f *statusFileSystem) Move(context.Context, []string, string) error {
-	return errors.New("unexpected Move in status test")
-}
-
-func (f *statusFileSystem) TrashAvailable(context.Context, string) (bool, error) {
-	return false, errors.New("unexpected TrashAvailable in status test")
-}
-
-func (f *statusFileSystem) Trash(context.Context, []string) error {
-	return errors.New("unexpected Trash in status test")
-}
-
-func (f *statusFileSystem) Delete(context.Context, string) error {
-	return errors.New("unexpected Delete in status test")
-}
-
-func (f *statusFileSystem) callCount(folder string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls[folder]
-}
 
 // manualClock makes the five-second grace period deterministic: tests advance
 // it explicitly instead of waiting on wall-clock timers.
@@ -144,14 +62,14 @@ func (t *manualTimer) Stop() bool {
 }
 
 func TestExplorerStatusSummarisesSelectedEntries(t *testing.T) {
-	files := &statusFileSystem{infos: map[string][]core.FileInfo{
+	files := &testFS{listings: map[string][]core.FileInfo{
 		"/photos": {
 			{Name: "holiday.jpg", Path: "/photos/holiday.jpg", Size: 2048},
 			{Name: "Raw.CR2", Path: "/photos/Raw.CR2", Size: 4096},
 			{Name: "notes.txt", Path: "/photos/notes.txt", Size: 12},
 		},
 	}}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	if _, err := explorer.Open(context.Background(), "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -177,11 +95,11 @@ func TestExplorerStatusSummarisesSelectedEntries(t *testing.T) {
 }
 
 func TestExplorerNavigationClearsSelectionBeforeSummarisingFolder(t *testing.T) {
-	files := &statusFileSystem{infos: map[string][]core.FileInfo{
+	files := &testFS{listings: map[string][]core.FileInfo{
 		"/a": {{Name: "a.txt", Path: "/a/a.txt", Size: 1024}},
 		"/b": {{Name: "b.txt", Path: "/b/b.txt", Size: 2048}},
 	}}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	if _, err := explorer.Open(context.Background(), "/a"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -203,8 +121,8 @@ func TestExplorerNavigationClearsSelectionBeforeSummarisingFolder(t *testing.T) 
 }
 
 func TestExplorerStatusShowsFolderCountAndBackgroundTotal(t *testing.T) {
-	files := &statusFileSystem{
-		infos: map[string][]core.FileInfo{
+	files := &testFS{
+		listings: map[string][]core.FileInfo{
 			"/photos": {
 				{Name: "holiday.jpg", Path: "/photos/holiday.jpg", Size: 2048},
 				{Name: "notes.txt", Path: "/photos/notes.txt", Size: 12},
@@ -218,7 +136,7 @@ func TestExplorerStatusShowsFolderCountAndBackgroundTotal(t *testing.T) {
 		started:     make(chan string, 1),
 		release:     make(chan struct{}),
 	}
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	changes := make(chan core.StatusBar, 8)
 	stop := explorer.OnStatusChanged(func(status core.StatusBar) { changes <- status })
 	defer stop()
@@ -266,8 +184,8 @@ ready:
 }
 
 func TestExplorerBrowsingDoesNotWaitForFolderSizeScan(t *testing.T) {
-	files := &statusFileSystem{
-		infos: map[string][]core.FileInfo{
+	files := &testFS{
+		listings: map[string][]core.FileInfo{
 			"/photos": {{Name: "sub", Path: "/photos/sub", IsFolder: true}},
 			"/photos/sub": {
 				{Name: "Raw.CR2", Path: "/photos/sub/Raw.CR2", Size: 4096},
@@ -278,7 +196,7 @@ func TestExplorerBrowsingDoesNotWaitForFolderSizeScan(t *testing.T) {
 		started:     make(chan string, 1),
 		release:     make(chan struct{}),
 	}
-	explorer := core.NewExplorer(files, core.WithClock(&manualClock{}))
+	explorer := mustExplorer(t, files, core.WithClock(&manualClock{}))
 	if _, err := explorer.Open(context.Background(), "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -310,7 +228,7 @@ func TestExplorerBrowsingDoesNotWaitForFolderSizeScan(t *testing.T) {
 	if current.Folder != "/other" || current.Count != 1 {
 		t.Errorf("current status = %#v, want /other with 1 Entry", current)
 	}
-	if got := files.callCount("/photos/sub"); got != 1 {
+	if got := files.listCount("/photos/sub"); got != 1 {
 		t.Errorf("List calls for /photos/sub = %d, want 1", got)
 	}
 	close(files.release)
@@ -318,8 +236,8 @@ func TestExplorerBrowsingDoesNotWaitForFolderSizeScan(t *testing.T) {
 
 func TestExplorerReturnWithinGraceContinuesFolderSizeScan(t *testing.T) {
 	clock := &manualClock{}
-	files := &statusFileSystem{
-		infos: map[string][]core.FileInfo{
+	files := &testFS{
+		listings: map[string][]core.FileInfo{
 			"/photos": {{Name: "sub", Path: "/photos/sub", IsFolder: true}},
 			"/photos/sub": {
 				{Name: "Raw.CR2", Path: "/photos/sub/Raw.CR2", Size: 4096},
@@ -330,7 +248,7 @@ func TestExplorerReturnWithinGraceContinuesFolderSizeScan(t *testing.T) {
 		started:     make(chan string, 2),
 		release:     make(chan struct{}),
 	}
-	explorer := core.NewExplorer(files, core.WithClock(clock))
+	explorer := mustExplorer(t, files, core.WithClock(clock))
 	changes := make(chan core.StatusBar, 16)
 	stop := explorer.OnStatusChanged(func(status core.StatusBar) { changes <- status })
 	defer stop()
@@ -351,7 +269,7 @@ func TestExplorerReturnWithinGraceContinuesFolderSizeScan(t *testing.T) {
 	if _, err := explorer.Navigate(context.Background(), "/photos"); err != nil {
 		t.Fatalf("Navigate back within grace: %v", err)
 	}
-	if got := files.callCount("/photos/sub"); got != 1 {
+	if got := files.listCount("/photos/sub"); got != 1 {
 		t.Fatalf("List calls for /photos/sub after early return = %d, want 1", got)
 	}
 	if status := explorer.StatusSummary(); status.FolderSize != core.FolderSizeCalculating {
@@ -376,8 +294,8 @@ func TestExplorerReturnWithinGraceContinuesFolderSizeScan(t *testing.T) {
 
 func TestExplorerGraceExpiryCancelsAndReturnRestartsFolderSizeScan(t *testing.T) {
 	clock := &manualClock{}
-	files := &statusFileSystem{
-		infos: map[string][]core.FileInfo{
+	files := &testFS{
+		listings: map[string][]core.FileInfo{
 			"/photos": {{Name: "sub", Path: "/photos/sub", IsFolder: true}},
 			"/photos/sub": {
 				{Name: "Raw.CR2", Path: "/photos/sub/Raw.CR2", Size: 4096},
@@ -389,7 +307,7 @@ func TestExplorerGraceExpiryCancelsAndReturnRestartsFolderSizeScan(t *testing.T)
 		cancelled:   make(chan string, 4),
 		release:     make(chan struct{}),
 	}
-	explorer := core.NewExplorer(files, core.WithClock(clock))
+	explorer := mustExplorer(t, files, core.WithClock(clock))
 	changes := make(chan core.StatusBar, 16)
 	stop := explorer.OnStatusChanged(func(status core.StatusBar) { changes <- status })
 	defer stop()
@@ -432,7 +350,7 @@ func TestExplorerGraceExpiryCancelsAndReturnRestartsFolderSizeScan(t *testing.T)
 	case <-time.After(2 * time.Second):
 		t.Fatal("return after cancellation did not restart the Folder size scan")
 	}
-	if got := files.callCount("/photos/sub"); got != 2 {
+	if got := files.listCount("/photos/sub"); got != 2 {
 		t.Errorf("List calls for /photos/sub after restart = %d, want 2", got)
 	}
 	if status := explorer.StatusSummary(); status.FolderSize != core.FolderSizeCalculating {

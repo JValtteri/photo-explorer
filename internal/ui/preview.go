@@ -52,17 +52,16 @@ func (s *Shell) newPreview() {
 
 func (s *Shell) applyPreviewLayout() {
 	if s.panel.Open() {
-		s.previewSplit.Leading = s.split
-		s.previewSplit.Trailing = s.previewContent
-		s.previewSplit.Offset = s.previewOffset(s.panel.Width())
+		s.previewContent.Show()
+		s.previewSplit.setLayout(s.split, s.previewContent, s.previewOffset(s.panel.Width()))
 		s.previewToggleButton.SetText("Hide preview")
 	} else {
-		s.previewSplit.Leading = s.split
-		s.previewSplit.Trailing = nil
-		s.previewSplit.Offset = 1
+		// Keep the trailing object in the Split but hide it: Fyne's split
+		// renderer expects two objects and a nil child panics on refresh.
+		s.previewContent.Hide()
+		s.previewSplit.setLayout(s.split, s.previewContent, 1)
 		s.previewToggleButton.SetText("Show preview")
 	}
-	s.previewSplit.Refresh()
 }
 
 func (s *Shell) togglePreview() {
@@ -101,58 +100,52 @@ func (s *Shell) syncPreviewWidth() {
 	if s.previewSplit.Trailing == nil {
 		return
 	}
-	width := float32((1 - s.previewSplit.Offset) * s.previewTotalWidth())
-	if err := s.panel.SetWidth(context.Background(), width); err != nil {
+	s.storePreviewWidthFromOffset(s.previewSplit.Offset)
+}
+
+// storePreviewWidthFromOffset converts the divider's current offset into the
+// panel's persisted pixel width. It is called on every drag/resize refresh.
+func (s *Shell) storePreviewWidthFromOffset(offset float64) {
+	width := float32((1 - offset) * s.previewTotalWidth())
+	if err := s.panel.SetWidth(s.ctx, width); err != nil {
 		log.Printf("save preview panel width: %v", err)
 	}
 }
 
-// focusSelection renders one Entry as a single preview or several Entries as
-// a Pile preview. Only the newest render is applied to the panel.
+// previewResult hands a core render to the Fyne event loop. Core owns the
+// worker pool, generation and cancellation; the UI only applies the result.
+func (s *Shell) previewResult() func(core.PreviewView) {
+	return func(view core.PreviewView) {
+		fyne.Do(func() { s.updatePreview(view) })
+	}
+}
+
+// focusSelection schedules one Entry as a single preview or several Entries
+// as a Pile preview. The newest request cancels earlier work inside core.
 func (s *Shell) focusSelection(entries []core.Entry, photoFolder bool) {
 	if len(entries) == 0 {
 		return
 	}
-	seq := s.previewSeq.Add(1)
-	go func() {
-		var view core.PreviewView
-		if len(entries) == 1 {
-			view = s.panel.Focus(s.ctx, entries[0], photoFolder)
-		} else {
-			view = s.panel.FocusSelection(s.ctx, entries, photoFolder)
-		}
-		fyne.Do(func() {
-			if seq == s.previewSeq.Load() {
-				s.updatePreview(view)
-			}
-		})
-	}()
+	done := s.previewResult()
+	if len(entries) == 1 {
+		s.panel.FocusAsync(s.ctx, entries[0], photoFolder, done)
+	} else {
+		s.panel.FocusSelectionAsync(s.ctx, entries, photoFolder, done)
+	}
 }
 
 func (s *Shell) developFocusedPreview() {
-	seq := s.previewSeq.Add(1)
-	go func() {
-		view := s.panel.Develop(s.ctx)
-		fyne.Do(func() {
-			if seq == s.previewSeq.Load() {
-				s.updatePreview(view)
-			}
-		})
-	}()
+	s.panel.DevelopAsync(s.ctx, s.previewResult())
 }
 
-// photoFolderFor selects the preview profile. A focused Folder carries its own
-// classification; a File uses the classification of the Folder being browsed.
+// photoFolderFor selects the preview profile from classification supplied by
+// core. A focused Folder carries its own flag; a File uses the current
+// Folder's core classification rather than re-deriving it from Entries.
 func (s *Shell) photoFolderFor(entry core.Entry) bool {
 	if entry.Kind == core.FolderKind {
 		return entry.IsPhotoFolder
 	}
-	for _, candidate := range s.entries {
-		if candidate.Kind == core.FolderKind && candidate.IsPhotoFolder {
-			return true
-		}
-	}
-	return false
+	return s.explorer.IsPhotoFolder()
 }
 
 func (s *Shell) updatePreview(view core.PreviewView) {
@@ -265,7 +258,7 @@ func (s *Shell) rebuildPreviewConfig(photoFolder bool) {
 		check := widget.NewCheck(string(name), nil)
 		// Set the field directly: SetChecked fires OnChanged and would treat a
 		// render of the current list as a user edit.
-		check.Checked = containsField(selected, name)
+		check.Checked = core.ContainsField(selected, name)
 		check.OnChanged = func(on bool) {
 			s.changePreviewField(photoFolder, name, on)
 		}
@@ -300,13 +293,4 @@ func (s *Shell) movePreviewField(photoFolder bool, field core.MetadataField, del
 	}
 	s.rebuildPreviewConfig(photoFolder)
 	s.updatePreview(s.panel.View())
-}
-
-func containsField(fields []core.MetadataField, field core.MetadataField) bool {
-	for _, candidate := range fields {
-		if candidate == field {
-			return true
-		}
-	}
-	return false
 }

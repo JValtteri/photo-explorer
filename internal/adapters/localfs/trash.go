@@ -14,6 +14,13 @@ import (
 
 var trashSeq atomic.Uint64
 
+// trashDirectories names the two XDG trash directories used by a Trash
+// operation: recoverable Entry data and its .trashinfo descriptions.
+type trashDirectories struct {
+	Files string
+	Info  string
+}
+
 // TrashAvailable reports whether an Entry can be moved to the XDG home trash.
 // The trash directories are created lazily; an unusable trash is reported as
 // unavailable so core can warn before deleting permanently.
@@ -24,18 +31,18 @@ func (f *FileSystem) TrashAvailable(ctx context.Context, p string) (bool, error)
 	if !filepath.IsAbs(p) {
 		return false, nil
 	}
-	filesDir, infoDir, err := trashDirs()
+	dirs, err := trashDirs()
 	if err != nil {
 		return false, nil
 	}
-	probe, err := os.CreateTemp(filesDir, ".available-*")
+	probe, err := os.CreateTemp(dirs.Files, ".available-*")
 	if err != nil {
 		return false, nil
 	}
 	probe.Close()
 	os.Remove(probe.Name())
 
-	trashStat, err := os.Stat(filesDir)
+	trashStat, err := os.Stat(dirs.Files)
 	if err != nil {
 		return false, nil
 	}
@@ -47,7 +54,7 @@ func (f *FileSystem) TrashAvailable(ctx context.Context, p string) (bool, error)
 		// The XDG home trash cannot rename across filesystems.
 		return false, nil
 	}
-	if stat, err := os.Stat(infoDir); err != nil || !stat.IsDir() {
+	if stat, err := os.Stat(dirs.Info); err != nil || !stat.IsDir() {
 		return false, nil
 	}
 	return true, nil
@@ -56,7 +63,7 @@ func (f *FileSystem) TrashAvailable(ctx context.Context, p string) (bool, error)
 // Trash moves Entries into the XDG home trash. The .trashinfo file is written
 // before each move so a failed move leaves no unrecoverable Entry behind.
 func (f *FileSystem) Trash(ctx context.Context, paths []string) error {
-	filesDir, infoDir, err := trashDirs()
+	dirs, err := trashDirs()
 	if err != nil {
 		return fmt.Errorf("XDG trash unavailable: %w", err)
 	}
@@ -64,11 +71,11 @@ func (f *FileSystem) Trash(ctx context.Context, paths []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		name, infoPath, err := createTrashInfo(infoDir, p)
+		name, infoPath, err := createTrashInfo(dirs.Info, p)
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(filesDir, name)
+		target := filepath.Join(dirs.Files, name)
 		if err := os.Rename(p, target); err != nil {
 			os.Remove(infoPath)
 			return fmt.Errorf("move Entry %q to trash: %w", p, err)
@@ -89,25 +96,27 @@ func (f *FileSystem) Delete(ctx context.Context, p string) error {
 	return nil
 }
 
-func trashDirs() (filesDir, infoDir string, err error) {
+func trashDirs() (trashDirectories, error) {
 	dataHome := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(dataHome) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", "", err
+			return trashDirectories{}, err
 		}
 		dataHome = filepath.Join(home, ".local", "share")
 	}
 	trash := filepath.Join(dataHome, "Trash")
-	filesDir = filepath.Join(trash, "files")
-	infoDir = filepath.Join(trash, "info")
-	if err := os.MkdirAll(filesDir, 0o700); err != nil {
-		return "", "", err
+	dirs := trashDirectories{
+		Files: filepath.Join(trash, "files"),
+		Info:  filepath.Join(trash, "info"),
 	}
-	if err := os.MkdirAll(infoDir, 0o700); err != nil {
-		return "", "", err
+	if err := os.MkdirAll(dirs.Files, 0o700); err != nil {
+		return trashDirectories{}, err
 	}
-	return filesDir, infoDir, nil
+	if err := os.MkdirAll(dirs.Info, 0o700); err != nil {
+		return trashDirectories{}, err
+	}
+	return dirs, nil
 }
 
 func createTrashInfo(infoDir, p string) (name, infoPath string, err error) {

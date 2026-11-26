@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
@@ -23,7 +24,7 @@ func fixture(name string) core.FileInfo {
 }
 
 func TestReaderExtractsCanonicalEXIFValues(t *testing.T) {
-	got, err := metadata.New().Read(context.Background(), fixture("canon.jpg"))
+	got, err := metadata.New(localfs.New()).Read(context.Background(), fixture("canon.jpg"))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -66,6 +67,27 @@ func TestReaderExtractsCanonicalEXIFValues(t *testing.T) {
 	}
 }
 
+func TestReaderReadsThroughFileSystemPort(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "fixtures", "canon.jpg"))
+	if err != nil {
+		t.Fatalf("read fixture for test: %v", err)
+	}
+	files := &recordingFS{data: map[string][]byte{"canon.jpg": data}}
+	info := files.info("canon.jpg", data)
+	files.infos = map[string]core.FileInfo{info.Path: info}
+
+	got, err := metadata.New(files, metadata.WithRawFallback(fakeFallback{})).Read(context.Background(), info)
+	if err != nil {
+		t.Fatalf("Read through FileSystem port: %v", err)
+	}
+	if got.Camera != "Canon EOS R6 Mark III" {
+		t.Errorf("Camera through port: got %q", got.Camera)
+	}
+	if files.opens == 0 {
+		t.Error("metadata adapter did not open the Photo through the FileSystem port")
+	}
+}
+
 type fakeFallback struct{ metadata core.Metadata }
 
 func (f fakeFallback) Read(context.Context, core.FileInfo) (core.Metadata, error) {
@@ -83,7 +105,7 @@ func TestReaderPrefersEXIFOverFallbackAndFillsMissingFields(t *testing.T) {
 		Aperture:     16,
 		Resolution:   core.Resolution{Width: 1, Height: 1},
 	}}
-	reader := metadata.New(metadata.WithRawFallback(fallback))
+	reader := metadata.New(localfs.New(), metadata.WithRawFallback(fallback))
 
 	exifFirst, err := reader.Read(context.Background(), fixture("canon.jpg"))
 	if err != nil {
@@ -111,7 +133,7 @@ func TestReaderUsesNormalisedFallbackForRAWPhoto(t *testing.T) {
 		Aperture:     2.8,
 		Resolution:   core.Resolution{Width: 3424, Height: 2288},
 	}}
-	got, err := metadata.New(metadata.WithRawFallback(fallback)).Read(context.Background(), fixture("RAW_CANON_R6.CR3"))
+	got, err := metadata.New(localfs.New(), metadata.WithRawFallback(fallback)).Read(context.Background(), fixture("RAW_CANON_R6.CR3"))
 	if err != nil {
 		t.Fatalf("Read RAW Photo: %v", err)
 	}
@@ -121,7 +143,7 @@ func TestReaderUsesNormalisedFallbackForRAWPhoto(t *testing.T) {
 }
 
 func TestReaderLeavesFieldsBlankForUnsupportedCorruptAndEmbeddedPreviewEXIF(t *testing.T) {
-	reader := metadata.New()
+	reader := metadata.New(localfs.New())
 	for _, name := range []string{"notes.txt", "corrupt.jpg", "plain.jpg", "preview-only.jpg"} {
 		got, err := reader.Read(context.Background(), fixture(name))
 		if err == nil {

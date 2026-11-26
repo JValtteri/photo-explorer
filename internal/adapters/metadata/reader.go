@@ -1,16 +1,13 @@
 // Package metadata implements the core.MetadataReader port with a pure-Go
-// standard EXIF pass and an injectable normalised fallback. It replaces no
-// LibRaw functionality: the default fallback is a small pure-Go TIFF subset.
-// A LibRaw-normalised reader can be supplied with WithRawFallback when a
-// native LibRaw build is available.
+// standard EXIF pass and a normalised fallback. In a cgo build with LibRaw the
+// fallback is LibRaw; in a ci or non-cgo build it reports that LibRaw is
+// unavailable. All file reads go through the core.FileSystem port.
 package metadata
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
@@ -20,8 +17,10 @@ import (
 const maxMetadataBytes = 8 << 20
 
 // Reader reads Photo Metadata Fields from standard EXIF first and fills only
-// missing fields from the normalised fallback.
+// missing fields from the normalised fallback, as required by the metadata
+// precedence decision. It reads all bytes through the FileSystem port.
 type Reader struct {
+	files    core.FileSystem
 	fallback core.MetadataReader
 }
 
@@ -29,16 +28,23 @@ type Reader struct {
 type Option func(*Reader)
 
 // WithRawFallback supplies a normalised metadata reader used only for fields
-// that standard EXIF does not provide. A LibRaw adapter implements this seam;
-// tests inject a fake to verify precedence without native libraries.
+// that standard EXIF does not provide. Tests inject a fake to verify
+// precedence without native libraries.
 func WithRawFallback(fallback core.MetadataReader) Option {
 	return func(r *Reader) { r.fallback = fallback }
 }
 
-// New creates a metadata Reader. By default the fallback reads a small
-// standard-TIFF subset in pure Go; it is not LibRaw.
-func New(options ...Option) *Reader {
-	reader := &Reader{fallback: TIFFFallback{}}
+// WithTIFFFallback selects the pure-Go TIFF subset instead of the default
+// LibRaw-normalised fallback. It cannot interpret camera RAW containers.
+func WithTIFFFallback() Option {
+	return func(r *Reader) { r.fallback = TIFFFallback{Files: r.files} }
+}
+
+// New creates a metadata Reader. LibRaw is the normalised fallback in a cgo
+// build; a ci or non-cgo build reports ErrLibRawUnavailable rather than
+// pretending to decode RAW metadata.
+func New(files core.FileSystem, options ...Option) *Reader {
+	reader := &Reader{files: files, fallback: defaultMetadataFallback(files)}
 	for _, option := range options {
 		option(reader)
 	}
@@ -58,7 +64,7 @@ func (r *Reader) Read(ctx context.Context, file core.FileInfo) (core.Metadata, e
 	if !core.IsPhotoName(file.Name) {
 		return core.Metadata{}, fmt.Errorf("unsupported Photo type %q", file.Name)
 	}
-	data, err := readPrefix(file.Path)
+	data, err := readFilePrefix(ctx, r.files, file, maxMetadataBytes)
 	if err != nil {
 		return core.Metadata{}, err
 	}
@@ -73,6 +79,9 @@ func (r *Reader) Read(ctx context.Context, file core.FileInfo) (core.Metadata, e
 	if exifErr != nil {
 		if fallbackErr == nil && fallback.HasPhotoValues() {
 			return fallback, nil
+		}
+		if fallbackErr != nil {
+			return core.Metadata{}, fmt.Errorf("read metadata from %s: %w", file.Name, errors.Join(exifErr, fallbackErr))
 		}
 		return core.Metadata{}, fmt.Errorf("read metadata from %s: %w", file.Name, exifErr)
 	}
@@ -111,17 +120,4 @@ func fillMissing(exif, fallback core.Metadata) core.Metadata {
 		exif.Resolution = fallback.Resolution
 	}
 	return exif
-}
-
-func readPrefix(location string) ([]byte, error) {
-	file, err := os.Open(location)
-	if err != nil {
-		return nil, fmt.Errorf("open Photo %q: %w", location, err)
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxMetadataBytes))
-	if err != nil {
-		return nil, fmt.Errorf("read Photo %q: %w", location, err)
-	}
-	return data, nil
 }

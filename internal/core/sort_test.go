@@ -37,16 +37,16 @@ func names(entries []core.Entry) []string {
 }
 
 func TestExplorerFieldHeaderCyclesAscendingDescendingAndDefault(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "z.txt", Path: "/p/z.txt", Size: 30},
 		{Name: "a.txt", Path: "/p/a.txt", Size: 10},
 		{Name: "Folder", Path: "/p/Folder", IsFolder: true, Size: 40},
 		{Name: "m.txt", Path: "/p/m.txt", Size: 20},
 	}}
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{Configuration: config})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 
@@ -71,7 +71,7 @@ func TestExplorerFieldHeaderCyclesAscendingDescendingAndDefault(t *testing.T) {
 		}
 	}
 
-	assertSort(core.SizeField, core.SortState{Field: core.SizeField, Direction: core.SortAscending}, []string{"a.txt", "m.txt", "z.txt", "Folder"})
+	assertSort(core.SizeField, core.SortState{Field: core.SizeField, Direction: core.SortAscending}, []string{"Folder", "a.txt", "m.txt", "z.txt"})
 	assertSort(core.SizeField, core.SortState{Field: core.SizeField, Direction: core.SortDescending}, []string{"Folder", "z.txt", "m.txt", "a.txt"})
 	assertSort(core.SizeField, core.SortState{Field: core.NameField, Direction: core.SortDefault}, []string{"Folder", "a.txt", "m.txt", "z.txt"})
 
@@ -96,7 +96,7 @@ func equalStrings(got, want []string) bool {
 }
 
 func TestExplorerSortsCanonicalNumericValues(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "slow.jpg", Path: "/p/slow.jpg", Size: 10},
 		{Name: "fast.jpg", Path: "/p/fast.jpg", Size: 10},
 		{Name: "small.jpg", Path: "/p/small.jpg", Size: 10},
@@ -115,12 +115,9 @@ func TestExplorerSortsCanonicalNumericValues(t *testing.T) {
 		}
 	})
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 
@@ -142,7 +139,7 @@ func TestExplorerSortsCanonicalNumericValues(t *testing.T) {
 }
 
 func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "missing.jpg", Path: "/p/missing.jpg"},
 		{Name: "z.txt", Path: "/p/z.txt"},
 		{Name: "low.jpg", Path: "/p/low.jpg"},
@@ -160,12 +157,9 @@ func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
 		}
 	})
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/p"); err != nil {
@@ -174,21 +168,21 @@ func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
 	if err := explorer.ClickFieldHeader(ctx, core.ISOField); err != nil {
 		t.Fatalf("sort ISO ascending: %v", err)
 	}
-	missingLast := []string{"low.jpg", "high.jpg", "Folder", "missing.jpg", "z.txt"}
+	missingLast := []string{"Folder", "low.jpg", "high.jpg", "missing.jpg", "z.txt"}
 	if got := names(explorer.Entries()); !equalStrings(got, missingLast) {
 		t.Errorf("ISO ascending: got %v, want %v", got, missingLast)
 	}
 	if err := explorer.ClickFieldHeader(ctx, core.ISOField); err != nil {
 		t.Fatalf("sort ISO descending: %v", err)
 	}
-	wantDescending := []string{"high.jpg", "low.jpg", "Folder", "missing.jpg", "z.txt"}
+	wantDescending := []string{"Folder", "high.jpg", "low.jpg", "missing.jpg", "z.txt"}
 	if got := names(explorer.Entries()); !equalStrings(got, wantDescending) {
 		t.Errorf("ISO descending: got %v, want %v", got, wantDescending)
 	}
 }
 
 func TestExplorerRestoresPersistedSortOnRestart(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "low.jpg", Path: "/p/low.jpg"},
 		{Name: "high.jpg", Path: "/p/high.jpg"},
 		{Name: "missing.jpg", Path: "/p/missing.jpg"},
@@ -207,24 +201,21 @@ func TestExplorerRestoresPersistedSortOnRestart(t *testing.T) {
 		StartFolder: "/p",
 		Sort:        core.SortState{Field: core.ISOField, Direction: core.SortAscending},
 	}}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	entries, err := explorer.Open(context.Background(), "/p")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if got, want := names(entries), []string{"low.jpg", "high.jpg", "Folder", "missing.jpg"}; !equalStrings(got, want) {
+	if got, want := names(entries), []string{"Folder", "low.jpg", "high.jpg", "missing.jpg"}; !equalStrings(got, want) {
 		t.Errorf("restored ascending sort: got %v, want %v", got, want)
 	}
 	if err := explorer.ClickFieldHeader(context.Background(), core.ISOField); err != nil {
 		t.Fatalf("reverse sort: %v", err)
 	}
-	if got, want := names(explorer.Entries()), []string{"high.jpg", "low.jpg", "Folder", "missing.jpg"}; !equalStrings(got, want) {
+	if got, want := names(explorer.Entries()), []string{"Folder", "high.jpg", "low.jpg", "missing.jpg"}; !equalStrings(got, want) {
 		t.Errorf("descending sort with missing last: got %v, want %v", got, want)
 	}
 }

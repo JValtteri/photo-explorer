@@ -205,12 +205,12 @@ func TestDevelopLeavesPilePreviewUnchanged(t *testing.T) {
 
 func TestFocusSelectionDoesNotChangeDetailEntryValues(t *testing.T) {
 	ctx := context.Background()
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "a.jpg", Path: "/photos/a.jpg", Size: 10},
 		{Name: "b.jpg", Path: "/photos/b.jpg", Size: 20},
 	}}
 	reader := &fakeMetadataReader{out: core.Metadata{Camera: "Canon EOS R6", ISO: 100}}
-	explorer := core.NewExplorerWithMetadata(files, reader, 1)
+	explorer := mustExplorer(t, files, core.WithMetadataReader(reader), core.WithMetadataWorkers(1))
 	entries, err := explorer.Open(ctx, "/photos")
 	if err != nil {
 		t.Fatalf("Open: %v", err)

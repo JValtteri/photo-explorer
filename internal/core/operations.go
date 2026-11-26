@@ -108,35 +108,43 @@ func (e *Explorer) Move(ctx context.Context, paths []string, destination string)
 	return e.Refresh(ctx)
 }
 
-// Delete sends the selected Entries to the XDG trash. When trash is
-// unavailable it asks for confirmation of the permanent deletion; without a
-// confirmation nothing is deleted. The permanent Delete port is the only
-// non-trash deletion path and is reached only after that confirmation.
+// Delete sends every selected Entry that can be trashed to the XDG trash.
+// Entries whose trash is unavailable are permanently deleted only after the
+// user confirms a warning that names those Entries; without confirmation
+// nothing is changed. The permanent Delete port is the only non-trash path.
 func (e *Explorer) Delete(ctx context.Context, paths []string, confirm DeleteConfirmation) ([]Entry, error) {
 	if len(paths) == 0 {
 		return e.Refresh(ctx)
 	}
 
-	trashAvailable := true
+	trashable := make([]string, 0, len(paths))
+	permanent := make([]string, 0)
 	for _, p := range paths {
 		ok, err := e.files.TrashAvailable(ctx, p)
 		if err != nil || !ok {
-			trashAvailable = false
-			break
+			permanent = append(permanent, p)
+		} else {
+			trashable = append(trashable, p)
 		}
 	}
 
-	if !trashAvailable {
-		if confirm == nil || !confirm(PermanentDeleteWarning, append([]string(nil), paths...)) {
+	// A mixed selection is split by capability: trashable Entries keep their
+	// recoverable path, and only the Entries that cannot be trashed need a
+	// permanent-delete confirmation. Cancelling that warning changes nothing.
+	if len(permanent) > 0 {
+		if confirm == nil || !confirm(PermanentDeleteWarning, append([]string(nil), permanent...)) {
 			return nil, ErrDeleteCancelled
 		}
-		for _, p := range paths {
-			if err := e.files.Delete(ctx, p); err != nil {
-				return nil, err
-			}
+	}
+	if len(trashable) > 0 {
+		if err := e.files.Trash(ctx, trashable); err != nil {
+			return nil, err
 		}
-	} else if err := e.files.Trash(ctx, paths); err != nil {
-		return nil, err
+	}
+	for _, p := range permanent {
+		if err := e.files.Delete(ctx, p); err != nil {
+			return nil, err
+		}
 	}
 	return e.Refresh(ctx)
 }

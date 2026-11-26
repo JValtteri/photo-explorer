@@ -16,9 +16,9 @@ const (
 	FileKind Kind = "File"
 )
 
-// Entry is one row of the detail view. Size is the canonical byte count;
-// SizeText is its human-readable display form. Type is derived from the
-// extension, as specified for v1.
+// Entry is one File or Folder displayed in the detail view. Size is the
+// canonical byte count; SizeText is its human-readable display form. Type is
+// derived from the extension, as specified for v1.
 type Entry struct {
 	Name     string
 	Path     string

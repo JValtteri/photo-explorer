@@ -64,7 +64,7 @@ func (s *Shell) newPreferencesPanel() fyne.CanvasObject {
 	widthEntry.SetText(strconv.Itoa(s.explorer.FieldWidth(core.NameField)))
 	widthEntry.OnSubmitted = func(value string) {
 		field := s.prefsSelectedField
-		if !fieldExists(field) {
+		if !core.IsKnownField(field) {
 			return
 		}
 		width, err := strconv.Atoi(value)
@@ -96,7 +96,7 @@ func (s *Shell) newPreferencesPanel() fyne.CanvasObject {
 			// rendering the persisted state.
 			check.OnChanged = nil
 			check.SetText(string(field))
-			check.SetChecked(containsField(fields, field))
+			check.SetChecked(core.ContainsField(fields, field))
 			check.OnChanged = func(checked bool) {
 				s.setFieldEnabled(profile, field, checked)
 			}
@@ -104,7 +104,7 @@ func (s *Shell) newPreferencesPanel() fyne.CanvasObject {
 			up.OnTapped, down.OnTapped = nil, nil
 			up.Disable()
 			down.Disable()
-			index := fieldIndex(fields, field)
+			index := core.FieldIndex(fields, field)
 			if index >= 0 {
 				if index > 0 {
 					up.OnTapped = func() { s.movePreferenceField(profile, field, -1) }
@@ -136,7 +136,7 @@ func (s *Shell) newPreferencesPanel() fyne.CanvasObject {
 
 func (s *Shell) setFieldEnabled(profile core.FolderProfile, field core.MetadataField, enabled bool) {
 	fields := append([]core.MetadataField(nil), s.explorer.Profile(profile).Fields...)
-	index := fieldIndex(fields, field)
+	index := core.FieldIndex(fields, field)
 	if enabled && index < 0 {
 		fields = append(fields, field)
 	} else if !enabled && index >= 0 {
@@ -156,17 +156,4 @@ func (s *Shell) applyPreference(err error) {
 	}
 	s.refreshColumns()
 	s.rebuildPreferences()
-}
-
-func fieldIndex(fields []core.MetadataField, field core.MetadataField) int {
-	for index, candidate := range fields {
-		if candidate == field {
-			return index
-		}
-	}
-	return -1
-}
-
-func fieldExists(field core.MetadataField) bool {
-	return fieldIndex(core.AllMetadataFields, field) >= 0
 }

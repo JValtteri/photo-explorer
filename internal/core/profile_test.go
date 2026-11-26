@@ -10,7 +10,7 @@ import (
 )
 
 func TestExplorerProfileFollowsFolderClassificationAndControlsVisibility(t *testing.T) {
-	files := &navigationFileSystem{infos: map[string][]core.FileInfo{
+	files := &testFS{listings: map[string][]core.FileInfo{
 		"/regular": {{Name: "notes.txt", Path: "/regular/notes.txt"}},
 		"/photos":  {{Name: "holiday.jpg", Path: "/photos/holiday.jpg"}},
 	}}
@@ -18,12 +18,9 @@ func TestExplorerProfileFollowsFolderClassificationAndControlsVisibility(t *test
 		return core.Metadata{Camera: "Canon EOS R6"}, nil
 	})
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 
@@ -65,17 +62,14 @@ func TestExplorerProfileFollowsFolderClassificationAndControlsVisibility(t *test
 }
 
 func TestExplorerPersistsProfileOrderAndFieldWidths(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{{Name: "holiday.jpg", Path: "/p/holiday.jpg"}}}
+	files := &testFS{flat: []core.FileInfo{{Name: "holiday.jpg", Path: "/p/holiday.jpg"}}}
 	reader := metadataReaderFunc(func(context.Context, core.FileInfo) (core.Metadata, error) {
 		return core.Metadata{Camera: "Canon EOS R6"}, nil
 	})
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/p"); err != nil {
@@ -106,10 +100,7 @@ func TestExplorerPersistsProfileOrderAndFieldWidths(t *testing.T) {
 		t.Errorf("persisted ISO width: got %d, want 222", got)
 	}
 
-	restarted, err := core.NewExplorerWithOptions(ctx, files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	restarted, err := core.NewExplorer(ctx, files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
 		t.Fatalf("restart: %v", err)
 	}
@@ -125,17 +116,14 @@ func TestExplorerPersistsProfileOrderAndFieldWidths(t *testing.T) {
 }
 
 func TestExplorerFailedPreferenceSaveLeavesVisibleStateUnchanged(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{{Name: "holiday.jpg", Path: "/p/holiday.jpg"}}}
+	files := &testFS{flat: []core.FileInfo{{Name: "holiday.jpg", Path: "/p/holiday.jpg"}}}
 	reader := metadataReaderFunc(func(context.Context, core.FileInfo) (core.Metadata, error) {
 		return core.Metadata{Camera: "Canon EOS R6"}, nil
 	})
 	config := &fakeConfiguration{saveErr: errors.New("disk full")}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/p"); err != nil {
