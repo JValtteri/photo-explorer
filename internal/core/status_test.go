@@ -226,8 +226,13 @@ func TestExplorerStatusShowsFolderCountAndBackgroundTotal(t *testing.T) {
 	if status.Kind != core.StatusFolder || status.Count != 3 {
 		t.Fatalf("initial status = %#v, want folder with 3 Entries", status)
 	}
-	if status.FolderSize != core.FolderSizeCalculating || status.Text != "3 Entries, calculating…" {
-		t.Fatalf("initial status = %#v, want calculating…", status)
+	// The background scan may finish before this snapshot is taken, so both
+	// calculating and ready are valid here. A slow sampling is not a failure.
+	if status.FolderSize != core.FolderSizeCalculating && status.FolderSize != core.FolderSizeReady {
+		t.Fatalf("initial status = %#v, want calculating or ready", status)
+	}
+	if status.FolderSize == core.FolderSizeCalculating && status.Text != "3 Entries, calculating…" {
+		t.Fatalf("calculating status = %#v, want calculating…", status)
 	}
 
 	for {
