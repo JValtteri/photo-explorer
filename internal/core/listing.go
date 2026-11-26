@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,16 +13,19 @@ import (
 type Explorer struct {
 	files    FileSystem
 	metadata *MetadataLoader
+	config   Configuration
+	prefs    Preferences
 
-	mu        sync.RWMutex
-	status    string
-	folder    string
-	entries   []Entry
-	selection []Entry
-	back      []string
-	forward   []string
-	listStop  context.CancelFunc
-	listGen   uint64
+	mu            sync.RWMutex
+	status        string
+	folder        string
+	folderIsPhoto bool
+	entries       []Entry
+	selection     []Entry
+	back          []string
+	forward       []string
+	listStop      context.CancelFunc
+	listGen       uint64
 
 	grace        time.Duration
 	clock        Clock
@@ -51,6 +53,7 @@ func newExplorer(files FileSystem, metadata *MetadataLoader) *Explorer {
 	return &Explorer{
 		files:        files,
 		metadata:     metadata,
+		prefs:        DefaultPreferences(""),
 		grace:        5 * time.Second,
 		clock:        systemClock{},
 		scans:        make(map[string]*folderScan),
@@ -99,17 +102,7 @@ func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, erro
 		})
 	}
 	e.applyMetadata(ctx, infos, entries)
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].Kind != entries[j].Kind {
-			return entries[i].Kind == FolderKind
-		}
-		left, right := strings.ToLower(entries[i].Name), strings.ToLower(entries[j].Name)
-		if left != right {
-			return left < right
-		}
-		return entries[i].Name < entries[j].Name
-	})
-	return entries, nil
+	return SortEntries(entries, e.CurrentSort()), nil
 }
 
 // applyMetadata attaches Photo metadata to the matching Entries, records
@@ -135,20 +128,25 @@ func (e *Explorer) applyMetadata(ctx context.Context, infos []FileInfo, entries 
 		}
 		e.setStatus(strings.Join(problems, "; "))
 	}
-	photoFolder := false
-	for i := range entries {
-		if entries[i].Kind == FileKind && entries[i].Metadata.HasPhotoValues() {
-			photoFolder = true
-			break
-		}
-	}
-	if photoFolder {
+	if folderHasPhotoMetadata(entries) {
 		for i := range entries {
 			if entries[i].Kind == FolderKind {
 				entries[i].IsPhotoFolder = true
 			}
 		}
 	}
+}
+
+// folderHasPhotoMetadata reports whether a listing contains a Photo whose
+// metadata was read successfully. It drives both Folder classification and
+// detail profile selection.
+func folderHasPhotoMetadata(entries []Entry) bool {
+	for _, entry := range entries {
+		if entry.Kind == FileKind && entry.Metadata.HasPhotoValues() {
+			return true
+		}
+	}
+	return false
 }
 
 // mergePhotoMetadata copies only Photo Metadata Fields, keeping core's

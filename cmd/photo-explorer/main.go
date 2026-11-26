@@ -21,19 +21,24 @@ func main() {
 	flag.Parse()
 
 	ctx := context.Background()
+
+	// One Configuration adapter serves the start Folder, detail profiles,
+	// widths, sort and preview panel state. Four background readers keep the
+	// UI responsive on large Folders.
 	configStore := config.NewXDG()
-	prefs, err := configStore.Load(ctx)
+	explorer, err := core.NewExplorerWithOptions(ctx, localfs.New(), core.ExplorerOptions{
+		Configuration:   configStore,
+		MetadataReader:  metadata.New(),
+		MetadataWorkers: 4,
+	})
 	if err != nil {
-		log.Fatalf("load preferences: %v", err)
+		log.Fatalf("configure explorer: %v", err)
 	}
-	folder := prefs.StartFolder
+	folder := explorer.Preferences().StartFolder
 	if *startFolder != "" {
 		folder = *startFolder
 	}
 
-	// Four background readers keep the UI responsive on large Folders; the
-	// loader cancels outstanding work when ctx is cancelled on navigation.
-	explorer := core.NewExplorerWithMetadata(localfs.New(), metadata.New(), 4)
 	// The embedded JPEG adapter is the default Previewer. Ticket 08 supplies a
 	// RAW developer through preview.WithDeveloper for the explicit action.
 	panel := core.NewPreviewPanel(preview.New(), configStore)

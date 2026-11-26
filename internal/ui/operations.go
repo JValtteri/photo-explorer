@@ -330,6 +330,7 @@ func (s *Shell) operate(action func(context.Context) ([]core.Entry, error)) {
 			s.entries = entries
 			s.clearSelection()
 			s.status.SetText(s.explorer.Status())
+			s.refreshColumns()
 			s.previewSeq.Add(1)
 			s.clearPreview()
 			s.table.Refresh()
