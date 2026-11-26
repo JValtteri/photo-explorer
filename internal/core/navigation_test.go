@@ -45,6 +45,38 @@ func (f *navigationFileSystem) List(ctx context.Context, folder string) ([]core.
 	return infos, nil
 }
 
+func (f *navigationFileSystem) Mkdir(context.Context, string, string) error {
+	return errors.New("unexpected Mkdir in navigation test")
+}
+
+func (f *navigationFileSystem) Create(context.Context, string, string) error {
+	return errors.New("unexpected Create in navigation test")
+}
+
+func (f *navigationFileSystem) Rename(context.Context, string, string) error {
+	return errors.New("unexpected Rename in navigation test")
+}
+
+func (f *navigationFileSystem) Copy(context.Context, []string, string) error {
+	return errors.New("unexpected Copy in navigation test")
+}
+
+func (f *navigationFileSystem) Move(context.Context, []string, string) error {
+	return errors.New("unexpected Move in navigation test")
+}
+
+func (f *navigationFileSystem) TrashAvailable(context.Context, string) (bool, error) {
+	return false, errors.New("unexpected TrashAvailable in navigation test")
+}
+
+func (f *navigationFileSystem) Trash(context.Context, []string) error {
+	return errors.New("unexpected Trash in navigation test")
+}
+
+func (f *navigationFileSystem) Delete(context.Context, string) error {
+	return errors.New("unexpected Delete in navigation test")
+}
+
 func TestExplorerOpenBuildsBreadcrumbsAndShowsEntries(t *testing.T) {
 	files := &navigationFileSystem{infos: map[string][]core.FileInfo{
 		"/photos/holiday": {{Name: "Raw.CR2", Path: "/photos/holiday/Raw.CR2", Size: 4096}},
