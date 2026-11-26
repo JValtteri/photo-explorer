@@ -46,10 +46,11 @@ type tiffEntry struct {
 	inline [4]byte // value bytes stored inside the IFD entry
 }
 
-// parseEXIF extracts standard EXIF values from a JPEG APP1 segment or a
-// TIFF-based file. An embedded preview image's EXIF is never visited: JPEG
-// parsing stops at the first Start of Scan, and TIFF IFD1 thumbnails are
-// ignored.
+// parseEXIF extracts standard EXIF values from a JPEG APP1 segment, a
+// TIFF-based file, or the moov metadata of an ISOBMFF Photo such as CR3. An
+// embedded preview image's EXIF is never visited: JPEG parsing stops at the
+// first Start of Scan, TIFF IFD1 thumbnails are ignored, and ISOBMFF scanning
+// is confined to moov rather than mdat.
 func parseEXIF(data []byte) (core.Metadata, error) {
 	var tiff []byte
 	switch {
@@ -61,10 +62,79 @@ func parseEXIF(data []byte) (core.Metadata, error) {
 		if err != nil {
 			return core.Metadata{}, err
 		}
+	case isISOBMFF(data):
+		return isobmffEXIF(data)
 	default:
-		return core.Metadata{}, fmt.Errorf("not a JPEG or TIFF-based Photo")
+		return core.Metadata{}, fmt.Errorf("not a JPEG, TIFF-based or ISOBMFF Photo")
 	}
 	return readTIFF(tiff)
+}
+
+// isISOBMFF reports whether data starts with an ISO base media file header.
+func isISOBMFF(data []byte) bool {
+	return len(data) >= 12 && string(data[4:8]) == "ftyp"
+}
+
+// isobmffEXIF reads standard EXIF from TIFF blocks inside the moov box. It
+// deliberately skips mdat, where camera-rendered preview JPEGs and their EXIF
+// live.
+func isobmffEXIF(data []byte) (core.Metadata, error) {
+	start, end, ok := moovRange(data)
+	if !ok {
+		return core.Metadata{}, fmt.Errorf("no standard EXIF in ISOBMFF Photo")
+	}
+	var merged core.Metadata
+	found := false
+	for offset := start; offset+4 <= end; offset++ {
+		if !tiffHeader(data[offset:end]) {
+			continue
+		}
+		values, err := readTIFF(data[offset:end])
+		if err != nil || !values.HasPhotoValues() {
+			continue
+		}
+		if !found {
+			merged, found = values, true
+			continue
+		}
+		merged = fillMissing(merged, values)
+	}
+	if !found {
+		return core.Metadata{}, fmt.Errorf("no standard EXIF in ISOBMFF Photo")
+	}
+	return merged, nil
+}
+
+// moovRange returns the byte range of the top-level moov box.
+func moovRange(data []byte) (int, int, bool) {
+	for offset := 0; offset+8 <= len(data); {
+		size, header := int(binary.BigEndian.Uint32(data[offset:offset+4])), 8
+		if size == 1 {
+			if offset+16 > len(data) {
+				return 0, 0, false
+			}
+			size, header = int(binary.BigEndian.Uint64(data[offset+8:offset+16])), 16
+		}
+		if size == 0 {
+			size = len(data) - offset
+		}
+		if size < header || offset+size > len(data) {
+			return 0, 0, false
+		}
+		if string(data[offset+4:offset+8]) == "moov" {
+			return offset + header, offset + size, true
+		}
+		offset += size
+	}
+	return 0, 0, false
+}
+
+func tiffHeader(data []byte) bool {
+	if len(data) < 4 {
+		return false
+	}
+	return binary.LittleEndian.Uint16(data[:2]) == 0x4949 ||
+		binary.BigEndian.Uint16(data[:2]) == 0x4D4D
 }
 
 func jpegEXIF(data []byte) ([]byte, error) {
@@ -138,10 +208,7 @@ func readTIFF(data []byte) (core.Metadata, error) {
 		metadata.ISO = t.intOrZero(exif[tagSensitivity])
 	}
 	metadata.Aperture = t.numberOrZero(exif[tagFNumber])
-	metadata.DateTaken = parseExifTime(t.text(exif[tagDateTimeOrig]))
-	if metadata.DateTaken.IsZero() {
-		metadata.DateTaken = parseExifTime(t.text(exif[tagDateTimeDigit]))
-	}
+	metadata.DateTaken = exifDateTime(t, exif, ifd0)
 	width := t.intOrZero(exif[tagPixelXDimension])
 	height := t.intOrZero(exif[tagPixelYDimension])
 	if width == 0 {
@@ -154,6 +221,26 @@ func readTIFF(data []byte) (core.Metadata, error) {
 	return metadata, nil
 }
 
+func exifDateTime(t *tiffData, exif, ifd0 map[uint16]tiffEntry) time.Time {
+	when := parseExifTime(firstText(t, tagDateTimeOrig, exif, ifd0))
+	if !when.IsZero() {
+		return when
+	}
+	return parseExifTime(firstText(t, tagDateTimeDigit, exif, ifd0))
+}
+
+func firstText(t *tiffData, tag uint16, maps ...map[uint16]tiffEntry) string {
+	for _, entries := range maps {
+		if value := t.text(entries[tag]); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// parseExifTime keeps the EXIF wall-clock value as canonical UTC. Existing
+// fixtures and display conventions use this value directly; applying EXIF
+// offset tags here would change those established values.
 func parseExifTime(value string) time.Time {
 	when, err := time.ParseInLocation("2006:01:02 15:04:05", strings.TrimSpace(value), time.UTC)
 	if err != nil {

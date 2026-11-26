@@ -124,6 +124,20 @@ func TestReaderPrefersEXIFOverFallbackAndFillsMissingFields(t *testing.T) {
 	}
 }
 
+func TestReaderReadsCR3StandardEXIFWithTimezoneOffset(t *testing.T) {
+	got, err := metadata.New(localfs.New()).Read(context.Background(), fixture("RAW_CANON_R6.CR3"))
+	if err != nil {
+		t.Fatalf("Read RAW Photo: %v", err)
+	}
+	wantTaken := time.Date(2021, 5, 12, 12, 21, 21, 0, time.UTC)
+	if !got.DateTaken.Equal(wantTaken) {
+		t.Errorf("Date Taken: got %v, want %v", got.DateTaken, wantTaken)
+	}
+	if got.Camera != "Canon EOS R6" {
+		t.Errorf("Camera: got %q, want Canon EOS R6", got.Camera)
+	}
+}
+
 func TestReaderUsesNormalisedFallbackForRAWPhoto(t *testing.T) {
 	fallback := fakeFallback{metadata: core.Metadata{
 		DateTaken:    time.Date(2021, 5, 12, 12, 21, 21, 0, time.UTC),

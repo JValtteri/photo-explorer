@@ -11,7 +11,7 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
 )
 
-func TestReaderUsesRealLibRawValuesForRAWPhoto(t *testing.T) {
+func TestReaderUsesRealLibRawFallbackForRAWPhoto(t *testing.T) {
 	got, err := metadata.New(localfs.New()).Read(context.Background(), fixture("RAW_CANON_R6.CR3"))
 	if err != nil {
 		t.Fatalf("Read RAW Photo through LibRaw: %v", err)
@@ -34,7 +34,9 @@ func TestReaderUsesRealLibRawValuesForRAWPhoto(t *testing.T) {
 	if got.FocalLength != 200 {
 		t.Errorf("Focal Length: got %v mm, want 200 mm", got.FocalLength)
 	}
-	wantTaken := time.Date(2021, 5, 12, 9, 21, 21, 0, time.UTC)
+	// LibRaw's normalised timestamp depends on the process timezone, so the
+	// standard CR3 EXIF wall-clock value wins and stays machine-independent.
+	wantTaken := time.Date(2021, 5, 12, 12, 21, 21, 0, time.UTC)
 	if !got.DateTaken.Equal(wantTaken) {
 		t.Errorf("Date Taken: got %v, want %v", got.DateTaken, wantTaken)
 	}
