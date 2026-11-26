@@ -4,12 +4,21 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Explorer turns FileSystem results into the Entries shown by the UI. It is
 // the primary test seam for browsing behaviour.
 type Explorer struct {
 	files FileSystem
+
+	mu       sync.Mutex
+	folder   string
+	entries  []Entry
+	back     []string
+	forward  []string
+	listStop context.CancelFunc
+	listGen  uint64
 }
 
 // NewExplorer creates an Explorer backed by a FileSystem adapter.
