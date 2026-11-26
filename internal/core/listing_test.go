@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -16,6 +17,27 @@ type fakeFileSystem struct {
 func (f fakeFileSystem) List(context.Context, string) ([]core.FileInfo, error) {
 	return append([]core.FileInfo(nil), f.infos...), f.err
 }
+
+func (f fakeFileSystem) Mkdir(context.Context, string, string) error {
+	return errors.New("unexpected Mkdir")
+}
+func (f fakeFileSystem) Create(context.Context, string, string) error {
+	return errors.New("unexpected Create")
+}
+func (f fakeFileSystem) Rename(context.Context, string, string) error {
+	return errors.New("unexpected Rename")
+}
+func (f fakeFileSystem) Copy(context.Context, []string, string) error {
+	return errors.New("unexpected Copy")
+}
+func (f fakeFileSystem) Move(context.Context, []string, string) error {
+	return errors.New("unexpected Move")
+}
+func (f fakeFileSystem) TrashAvailable(context.Context, string) (bool, error) {
+	return false, errors.New("unexpected TrashAvailable")
+}
+func (f fakeFileSystem) Trash(context.Context, []string) error { return errors.New("unexpected Trash") }
+func (f fakeFileSystem) Delete(context.Context, string) error  { return errors.New("unexpected Delete") }
 
 func TestExplorerListsStartFolderEntriesWithNameTypeAndSize(t *testing.T) {
 	files := fakeFileSystem{infos: []core.FileInfo{

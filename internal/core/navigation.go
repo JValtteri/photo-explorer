@@ -36,6 +36,7 @@ const (
 	listNavigate
 	listBack
 	listForward
+	listRefresh
 )
 
 // Open lists a Folder and makes it the current Folder without adding a history
@@ -203,6 +204,8 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 		e.back = append(e.back, e.folder)
 		e.forward = e.forward[1:]
 		e.folder = folder
+	case listRefresh:
+		// The current Folder and its history are unchanged.
 	}
 	e.entries = append([]Entry(nil), entries...)
 	return e.entriesCopyLocked(), nil

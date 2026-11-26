@@ -37,6 +37,7 @@ func main() {
 	application := newApp()
 	window := application.NewWindow("Photo Explorer — " + folder)
 	window.SetContent(shell.CanvasObject())
+	shell.AttachWindow(window)
 	window.Resize(fyne.NewSize(900, 600))
 	run(application, window, shell.Entries())
 }

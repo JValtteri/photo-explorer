@@ -25,7 +25,18 @@ type Shell struct {
 	ctx      context.Context
 	explorer *core.Explorer
 	entries  []core.Entry
-	table    *widget.Table
+	table    *entryTable
+
+	window       fyne.Window
+	selectedRows map[int]bool
+	anchorRow    int
+	pendingPaths []string
+	pendingOp    operation
+	nameBar      *fyne.Container
+	nameLabel    *widget.Label
+	nameEntry    *widget.Entry
+	nameAction   func(string)
+	pendingLabel *widget.Label
 
 	navBar        *fyne.Container
 	backButton    *widget.Button
@@ -52,12 +63,15 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 		ctx:          ctx,
 		explorer:     explorer,
 		entries:      entries,
+		selectedRows: make(map[int]bool),
+		anchorRow:    -1,
 		treeChildren: make(map[string][]widget.TreeNodeID),
 		treeNames:    make(map[string]string),
 		treeShown:    true,
 	}
 	shell.newTable()
 	shell.newNavigation()
+	shell.newNameBar()
 	shell.tree = shell.newTree()
 	shell.split = container.NewHSplit(shell.tree, shell.table)
 	shell.split.Offset = 0.22
@@ -67,7 +81,8 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 
 // CanvasObject is the content to place in a Fyne window.
 func (s *Shell) CanvasObject() fyne.CanvasObject {
-	return container.NewBorder(s.navBar, nil, nil, nil, s.split)
+	return container.NewBorder(s.navBar, nil, nil, nil,
+		container.NewBorder(s.nameBar, nil, nil, nil, s.split))
 }
 
 // Entries returns the Entries currently shown in the detail view.
@@ -76,20 +91,20 @@ func (s *Shell) Entries() []core.Entry {
 }
 
 func (s *Shell) newTable() {
-	s.table = widget.NewTable(
+	detail := widget.NewTable(
 		func() (int, int) { return len(s.entries), len(detailHeaders) },
 		func() fyne.CanvasObject { return widget.NewLabel("") },
 		func(id widget.TableCellID, object fyne.CanvasObject) {
 			s.updateCell(id, object.(*widget.Label))
 		},
 	)
-	s.table.ShowHeaderRow = true
-	s.table.CreateHeader = func() fyne.CanvasObject {
+	detail.ShowHeaderRow = true
+	detail.CreateHeader = func() fyne.CanvasObject {
 		label := widget.NewLabel("")
 		label.TextStyle.Bold = true
 		return label
 	}
-	s.table.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
+	detail.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
 		label := object.(*widget.Label)
 		if id.Row == -1 && id.Col >= 0 && id.Col < len(detailHeaders) {
 			label.SetText(detailHeaders[id.Col])
@@ -97,10 +112,14 @@ func (s *Shell) newTable() {
 		}
 		label.SetText("")
 	}
-	s.table.SetRowHeight(-1, 32)
-	s.table.SetColumnWidth(0, 280)
-	s.table.SetColumnWidth(1, 160)
-	s.table.SetColumnWidth(2, 110)
+	detail.SetRowHeight(-1, 32)
+	detail.SetColumnWidth(0, 280)
+	detail.SetColumnWidth(1, 160)
+	detail.SetColumnWidth(2, 110)
+	s.table = &entryTable{Table: detail, selectedRow: -1}
+	s.table.OnSelected = s.selectEntry
+	s.table.onKey = s.handleDetailKey
+	s.table.onSecondary = s.showContextMenu
 }
 
 func (s *Shell) newNavigation() {
@@ -114,6 +133,7 @@ func (s *Shell) newNavigation() {
 		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Up(ctx) })
 	})
 	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
+	s.pendingLabel = widget.NewLabel("")
 	s.navBar = container.NewHBox()
 }
 
@@ -176,7 +196,7 @@ func (s *Shell) folderName(folder string) string {
 }
 
 func (s *Shell) refreshNavigation() {
-	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton}
+	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton, s.pendingLabel}
 	for _, crumb := range s.explorer.Breadcrumbs() {
 		target := crumb.Path
 		objects = append(objects, widget.NewButton(crumb.Name, func() { s.navigateTo(target) }))
@@ -227,6 +247,9 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 				return
 			}
 			s.entries = entries
+			s.selectedRows = make(map[int]bool)
+			s.anchorRow = -1
+			s.table.selectedRow = -1
 			s.table.Refresh()
 			s.treeChildren = make(map[string][]widget.TreeNodeID)
 			s.treeNames = make(map[string]string)
