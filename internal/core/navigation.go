@@ -217,6 +217,7 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 		return nil, context.Canceled
 	}
 	e.entries = append([]Entry(nil), entries...)
+	e.folderIsPhoto = folderHasPhotoMetadata(entries)
 	e.selection = nil
 	e.folderCounts[folder] = len(entries)
 	newFolder := e.folder

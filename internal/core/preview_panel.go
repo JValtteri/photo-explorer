@@ -90,10 +90,24 @@ func (p *PreviewPanel) Save(ctx context.Context) error {
 		return nil
 	}
 	p.mu.RLock()
-	prefs := clonePreferences(p.prefs)
+	current := clonePreferences(p.prefs)
 	p.mu.RUnlock()
-	if err := p.config.Save(ctx, prefs); err != nil {
+	if err := savePreviewPreferences(ctx, p.config, current); err != nil {
 		return fmt.Errorf("save preview preferences: %w", err)
+	}
+	return nil
+}
+
+// savePreviewPreferences reloads the shared snapshot so a preview change never
+// rolls back detail profiles, widths, sort or the start Folder saved by the
+// Explorer since this panel was loaded.
+func savePreviewPreferences(ctx context.Context, config Configuration, current Preferences) error {
+	latest, err := config.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load preferences before save: %w", err)
+	}
+	if err := config.Save(ctx, previewPreferencesForSave(current, latest)); err != nil {
+		return err
 	}
 	return nil
 }
@@ -281,7 +295,7 @@ func (p *PreviewPanel) update(ctx context.Context, mutate func(*Preferences)) er
 	if p.config == nil {
 		return nil
 	}
-	if err := p.config.Save(ctx, prefs); err != nil {
+	if err := savePreviewPreferences(ctx, p.config, prefs); err != nil {
 		return fmt.Errorf("save preview preferences: %w", err)
 	}
 	return nil
@@ -328,21 +342,13 @@ func profileFields(prefs Preferences, photoFolder bool) []MetadataField {
 	return prefs.PreviewRegularFields
 }
 
-func clonePreferences(prefs Preferences) Preferences {
-	if prefs.PreviewOpen != nil {
-		open := *prefs.PreviewOpen
-		prefs.PreviewOpen = &open
-	}
-	prefs.PreviewPhotoFields = cloneFields(prefs.PreviewPhotoFields)
-	prefs.PreviewRegularFields = cloneFields(prefs.PreviewRegularFields)
-	return prefs
-}
-
 func cloneFields(fields []MetadataField) []MetadataField {
 	if fields == nil {
 		return nil
 	}
-	return append([]MetadataField(nil), fields...)
+	cloned := make([]MetadataField, len(fields))
+	copy(cloned, fields)
+	return cloned
 }
 
 func cleanFields(fields []MetadataField) []MetadataField {

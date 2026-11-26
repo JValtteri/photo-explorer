@@ -24,8 +24,10 @@ type Shell struct {
 	ctx      context.Context
 	explorer *core.Explorer
 	entries  []core.Entry
+	fields   []core.MetadataField
 	table    *entryTable
 	status   *widget.Label
+	root     *fyne.Container
 
 	window       fyne.Window
 	selectedRows map[int]bool
@@ -48,8 +50,15 @@ type Shell struct {
 	forwardButton *widget.Button
 	upButton      *widget.Button
 	treeButton    *widget.Button
+	prefsButton   *widget.Button
 	split         *container.Split
 	tree          *widget.Tree
+
+	prefsPanel         fyne.CanvasObject
+	bottomPanel        *fyne.Container
+	prefsShown         bool
+	prefsProfile       core.FolderProfile
+	prefsSelectedField core.MetadataField
 
 	treeChildren map[string][]widget.TreeNodeID
 	treeNames    map[string]string
@@ -73,8 +82,8 @@ type Shell struct {
 }
 
 // NewShell opens a start Folder through core and builds its detail view with
-// breadcrumb, history and folder-tree navigation. Callers that want the preview
-// panel use NewShellWithPreview.
+// breadcrumb, history, folder-tree, sorting and preferences controls. It
+// delegates to NewShellWithPreview with no preview adapter.
 func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*Shell, error) {
 	return NewShellWithPreview(ctx, explorer, nil, folder)
 }
@@ -96,6 +105,8 @@ func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *
 		ctx:          ctx,
 		explorer:     explorer,
 		entries:      entries,
+		fields:       explorer.VisibleFields(),
+		prefsProfile: explorer.CurrentProfile(),
 		selectedRows: make(map[int]bool),
 		anchorRow:    -1,
 		treeChildren: make(map[string][]widget.TreeNodeID),
@@ -125,15 +136,18 @@ func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *
 	// reports them while blank fields keep the list readable.
 	shell.status = widget.NewLabel(explorer.Status())
 	shell.status.Wrapping = fyne.TextWrapWord
+	shell.prefsPanel = shell.newPreferencesPanel()
+	shell.prefsPanel.Hide()
+	shell.bottomPanel = container.NewVBox(shell.prefsPanel, shell.status, shell.statusBar)
+	shell.root = container.NewBorder(shell.navBar, shell.bottomPanel, nil, nil,
+		container.NewBorder(shell.nameBar, nil, nil, nil, shell.previewSplit))
 	shell.refreshStatus()
 	return shell, nil
 }
 
 // CanvasObject is the content to place in a Fyne window.
 func (s *Shell) CanvasObject() fyne.CanvasObject {
-	bottom := container.NewVBox(s.status, s.statusBar)
-	return container.NewBorder(s.navBar, bottom, nil, nil,
-		container.NewBorder(s.nameBar, nil, nil, nil, s.previewSplit))
+	return s.root
 }
 
 // Entries returns the Entries currently shown in the detail view.
@@ -143,7 +157,7 @@ func (s *Shell) Entries() []core.Entry {
 
 func (s *Shell) newTable() {
 	detail := widget.NewTable(
-		func() (int, int) { return len(s.entries), len(core.AllMetadataFields) },
+		func() (int, int) { return len(s.entries), len(s.fields) },
 		func() fyne.CanvasObject {
 			return newFolderDropLabel(s.dropOnFolder, s.setHoverFolder)
 		},
@@ -153,27 +167,23 @@ func (s *Shell) newTable() {
 	)
 	detail.ShowHeaderRow = true
 	detail.CreateHeader = func() fyne.CanvasObject {
-		label := widget.NewLabel("")
-		label.TextStyle.Bold = true
-		return label
+		button := widget.NewButton("", nil)
+		return button
 	}
 	detail.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
-		label := object.(*widget.Label)
-		if id.Row == -1 && id.Col >= 0 && id.Col < len(core.AllMetadataFields) {
-			label.SetText(string(core.AllMetadataFields[id.Col]))
+		button := object.(*widget.Button)
+		if id.Row == -1 && id.Col >= 0 && id.Col < len(s.fields) {
+			field := s.fields[id.Col]
+			button.SetText(fieldHeaderText(field, s.explorer.CurrentSort()))
+			button.OnTapped = func() { s.sortBy(field) }
 			return
 		}
-		label.SetText("")
+		button.SetText("")
+		button.OnTapped = nil
 	}
 	detail.SetRowHeight(-1, entryHeaderHeight)
-	for column := range core.AllMetadataFields {
-		width := float32(150)
-		if column == 0 {
-			width = 240
-		}
-		detail.SetColumnWidth(column, width)
-	}
 	s.table = &entryTable{Table: detail, selectedRow: -1}
+	s.applyColumnWidths()
 	s.table.OnSelected = func(id widget.TableCellID) {
 		s.selectEntry(id)
 		s.focusEntry(id)
@@ -191,6 +201,43 @@ func (s *Shell) newTable() {
 	s.table.onDragDrop = func() { s.dropOnFolder(s.hoverFolder) }
 }
 
+func fieldHeaderText(field core.MetadataField, sort core.SortState) string {
+	if sort.Direction == core.SortDefault || sort.Field != field {
+		return string(field)
+	}
+	if sort.Direction == core.SortDescending {
+		return string(field) + " ↓"
+	}
+	return string(field) + " ↑"
+}
+
+func (s *Shell) sortBy(field core.MetadataField) {
+	if err := s.explorer.ClickFieldHeader(s.ctx, field); err != nil {
+		log.Printf("sort by %s: %v", field, err)
+		return
+	}
+	s.entries = s.explorer.Entries()
+	// Row numbers now refer to different Entries, so drop the old selection
+	// and its preview instead of showing metadata for the wrong Photo.
+	s.clearSelection()
+	s.previewSeq.Add(1)
+	s.clearPreview()
+	s.table.UnselectAll()
+	s.table.Refresh()
+}
+
+func (s *Shell) applyColumnWidths() {
+	for column, field := range s.fields {
+		s.table.SetColumnWidth(column, float32(s.explorer.FieldWidth(field)))
+	}
+	s.table.Refresh()
+}
+
+func (s *Shell) refreshColumns() {
+	s.fields = s.explorer.VisibleFields()
+	s.applyColumnWidths()
+}
+
 func (s *Shell) refreshStatus() {
 	s.statusBar.SetText(s.explorer.StatusSummary().Text)
 }
@@ -206,6 +253,7 @@ func (s *Shell) newNavigation() {
 		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Up(ctx) })
 	})
 	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
+	s.prefsButton = widget.NewButton("Preferences", s.togglePreferences)
 	s.previewToggleButton = widget.NewButton("Hide preview", s.togglePreview)
 	s.pendingLabel = widget.NewLabel("")
 	s.navBar = container.NewHBox()
@@ -273,7 +321,10 @@ func (s *Shell) folderName(folder string) string {
 }
 
 func (s *Shell) refreshNavigation() {
-	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton, s.previewToggleButton, s.pendingLabel}
+	objects := []fyne.CanvasObject{
+		s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(),
+		s.treeButton, s.prefsButton, s.previewToggleButton, s.pendingLabel,
+	}
 	for _, crumb := range s.explorer.Breadcrumbs() {
 		target := crumb.Path
 		objects = append(objects, widget.NewButton(crumb.Name, func() { s.navigateTo(target) }))
@@ -326,6 +377,7 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 			s.entries = entries
 			s.clearSelection()
 			s.status.SetText(s.explorer.Status())
+			s.refreshColumns()
 			s.previewSeq.Add(1)
 			s.clearPreview()
 			s.table.UnselectAll()
@@ -346,15 +398,16 @@ func (s *Shell) Status() string {
 
 func (s *Shell) updateCell(id widget.TableCellID, label *folderDropLabel) {
 	label.folder = ""
-	if id.Row < 0 || id.Row >= len(s.entries) || id.Col < 0 || id.Col >= len(core.AllMetadataFields) {
+	if id.Row < 0 || id.Row >= len(s.entries) || id.Col < 0 || id.Col >= len(s.fields) {
 		label.SetText("")
 		return
 	}
 	entry := s.entries[id.Row]
 	// Only the Name cell of a Folder is a drop target: Files cannot receive a
-	// drop, and repeating the target across columns would be confusing.
-	if id.Col == 0 && entry.Kind == core.FolderKind {
+	// drop, and repeating the target across columns would be confusing. The
+	// Name Field may be hidden or reordered by the column profile.
+	if s.fields[id.Col] == core.NameField && entry.Kind == core.FolderKind {
 		label.folder = entry.Path
 	}
-	label.SetText(entry.Metadata.FieldText(core.AllMetadataFields[id.Col]))
+	label.SetText(entry.Metadata.FieldText(s.fields[id.Col]))
 }

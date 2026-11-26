@@ -5,8 +5,9 @@ A Linux desktop explorer shell built with Go and Fyne. It opens a start
 view with all fifteen **Metadata Fields**; Photo values are filled where
 available and blank elsewhere. A breadcrumb bar, Back/Forward/Up buttons and a
 collapsible folder tree navigate between **Folders**; navigating away cancels
-listing and metadata work for the previous **Folder**. Previews arrive in
-later tickets.
+listing and metadata work for the previous **Folder**. The preview panel shows
+a focused **Photo**'s camera-embedded JPEG and offers an explicit Develop RAW
+action backed by LibRaw.
 
 ## Layout
 
@@ -18,7 +19,12 @@ later tickets.
   EXIF first, injectable normalised fallback second.
 - `internal/adapters/config` — `Configuration` port implementation storing JSON
   under the XDG config location.
-- `internal/ui` — Fyne detail view; reads **Entries** only through core.
+- `internal/adapters/preview` — `Previewer` port implementation: embedded JPEGs
+  for ordinary and RAW **Photos**, with an injectable RAW developer.
+- `internal/adapters/preview/raw` — on-demand LibRaw development with camera
+  white balance, camera colour matrix, sRGB, camera orientation and half size.
+- `internal/ui` — Fyne detail view and preview panel; reads **Entries** only
+  through core.
 - `cmd/photo-explorer` — wiring and driver selection. The `fyne` build tag
   selects the real desktop driver; the default uses a headless software driver
   for hosts without native GL/X11 libraries.
@@ -26,11 +32,22 @@ later tickets.
 ## Commands
 
 ```sh
-go test ./...                         # core, local adapter and XDG config tests
-go build ./...                        # builds the headless fallback everywhere
-go build -tags ci ./...               # headless compile for CI without GL/X11 headers
+go test ./...                         # core, adapters and XDG config tests
+go build ./...                        # headless driver, real LibRaw developer
+go build -tags ci ./...               # headless compile without GL/X11/LibRaw headers
 go vet ./...
 ```
+
+Go 1.26 and cgo are required for RAW development. On Debian/Ubuntu install
+`libraw-dev` and `pkg-config` so the `github.com/strawberryworks/go-libraw`
+binding can find LibRaw 0.21+. Where only the runtime is installed, point
+`PKG_CONFIG_PATH` at a local `libraw.pc` naming a LibRaw header tree and the
+installed soname (for example `-l:libraw.so.23`). The `ci` build tag replaces
+the developer with a stub that reports `preview.ErrDevelopmentUnavailable`;
+embedded previews still work and no native LibRaw headers are needed.
+
+LibRaw is dynamically linked under CDDL-1.0 or LGPL-2.1-or-later; include the
+appropriate third-party notices in distributed packages.
 
 A desktop build needs Fyne's native headers (`libgl1-mesa-dev`,
 `libegl1-mesa-dev`, `xorg-dev`, `libwayland-dev`, `libxkbcommon-dev` and
@@ -90,6 +107,11 @@ on launch with `-folder`.
   `internal/adapters/localfs/testdata/fixture` directory, including a Photo-like
   extension and a nested **Folder**.
 - The XDG adapter is tested with an isolated `XDG_CONFIG_HOME`.
+- The preview adapter is tested with a checked-in CC0 CR3 and ordinary JPEG,
+  PNG, WebP and GIF fixtures. RAW tests assert half-size dimensions, camera
+  WB/matrix/sRGB options, all nine RAW extensions, failing development and the
+  focused **Photo**'s Develop action. The other eight RAW formats are routed
+  to LibRaw but only CR3 decoding is verified by a checked-in fixture.
 
 Fyne widget-level tests are intentionally out of scope; the headless smoke run
 covers shell construction. Breadcrumb, tree and button gestures were also
@@ -116,6 +138,16 @@ checked manually with the headless test driver.
 - `core.Explorer.Status()` is the non-modal metadata status message.
 - `metadata.New(metadata.WithRawFallback(reader))` supplies LibRaw-normalised
   values; the default pure-Go TIFF subset is not a LibRaw decoder.
-- `core.Configuration.Load/Save` uses `core.Preferences{StartFolder}`.
+- `core.Configuration.Load/Save` uses `core.Preferences{StartFolder}` plus the
+  preview panel's open state, width and per-profile field lists.
+- `core.Previewer.Render(ctx, core.PreviewRequest{File, Mode})` produces encoded
+  JPEG previews. `core.PreviewEmbedded` is the default; the Develop RAW action
+  requests `core.PreviewDeveloped`. `core.PreviewPanel.Focus(ctx, entry,
+  photoFolder)` and `core.PreviewPanel.Develop(ctx)` return `core.PreviewView`
+  snapshots with `Image`, `Fields`, `Mode`, `Placeholder` and non-modal `Status`.
+- `preview.New(preview.WithDeveloper(raw.New()))` wires the real LibRaw
+  developer; `preview.ErrDevelopmentUnavailable` is reported by the `ci` and
+  non-cgo builds. `raw.Options` and `raw.WithOptions` expose the development
+  settings for adapter tests.
 - Folder Size is the filesystem's stat size for now; background total-size
   calculation is a later ticket.

@@ -12,6 +12,7 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
+	"github.com/jvaltteri/photo-explorer/internal/adapters/preview/raw"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 	"github.com/jvaltteri/photo-explorer/internal/ui"
 )
@@ -21,22 +22,27 @@ func main() {
 	flag.Parse()
 
 	ctx := context.Background()
+
+	// One Configuration adapter serves the start Folder, detail profiles,
+	// widths, sort and preview panel state. Four background readers keep the
+	// UI responsive on large Folders.
 	configStore := config.NewXDG()
-	prefs, err := configStore.Load(ctx)
+	explorer, err := core.NewExplorerWithOptions(ctx, localfs.New(), core.ExplorerOptions{
+		Configuration:   configStore,
+		MetadataReader:  metadata.New(),
+		MetadataWorkers: 4,
+	})
 	if err != nil {
-		log.Fatalf("load preferences: %v", err)
+		log.Fatalf("configure explorer: %v", err)
 	}
-	folder := prefs.StartFolder
+	folder := explorer.Preferences().StartFolder
 	if *startFolder != "" {
 		folder = *startFolder
 	}
 
-	// Four background readers keep the UI responsive on large Folders; the
-	// loader cancels outstanding work when ctx is cancelled on navigation.
-	explorer := core.NewExplorerWithMetadata(localfs.New(), metadata.New(), 4)
-	// The embedded JPEG adapter is the default Previewer. Ticket 08 supplies a
-	// RAW developer through preview.WithDeveloper for the explicit action.
-	panel := core.NewPreviewPanel(preview.New(), configStore)
+	// Embedded JPEGs stay the default preview; the explicit Develop RAW action
+	// reaches the LibRaw developer through preview.WithDeveloper.
+	panel := core.NewPreviewPanel(preview.New(preview.WithDeveloper(raw.New())), configStore)
 	shell, err := ui.NewShellWithPreview(ctx, explorer, panel, folder)
 	if err != nil {
 		log.Fatalf("open start Folder %q: %v", folder, err)

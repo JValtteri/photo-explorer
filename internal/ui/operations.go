@@ -27,7 +27,7 @@ const (
 
 // entryHeaderHeight matches the header row height set in newTable. Drags
 // starting above it resize columns and must not start an Entry drag.
-const entryHeaderHeight = 32
+const entryHeaderHeight = 36
 
 // entryTable adds right-click, Delete/F2 handling and in-app drag tracking to
 // the detail view. It delegates every other gesture to Fyne's Table so
@@ -375,6 +375,7 @@ func (s *Shell) operate(action func(context.Context) ([]core.Entry, error)) {
 			s.entries = entries
 			s.clearSelection()
 			s.status.SetText(s.explorer.Status())
+			s.refreshColumns()
 			s.previewSeq.Add(1)
 			s.clearPreview()
 			s.table.Refresh()
