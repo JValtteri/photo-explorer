@@ -158,6 +158,7 @@ func (e *Explorer) CanUp() bool {
 
 func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([]Entry, error) {
 	e.mu.Lock()
+	oldFolder := e.folder
 	if e.listStop != nil {
 		e.listStop()
 	}
@@ -171,13 +172,15 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 	entries, err := e.ListFolder(listCtx, folder)
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.listGen != gen {
+		e.mu.Unlock()
 		return nil, context.Canceled
 	}
 	if err != nil {
+		e.mu.Unlock()
 		return nil, err
 	}
+	rejected := false
 	switch mode {
 	case listOpen:
 		e.folder = folder
@@ -191,21 +194,34 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 		}
 	case listBack:
 		if len(e.back) == 0 || e.back[len(e.back)-1] != folder {
-			return nil, context.Canceled
+			rejected = true
+		} else {
+			e.forward = append([]string{e.folder}, e.forward...)
+			e.back = e.back[:len(e.back)-1]
+			e.folder = folder
 		}
-		e.forward = append([]string{e.folder}, e.forward...)
-		e.back = e.back[:len(e.back)-1]
-		e.folder = folder
 	case listForward:
 		if len(e.forward) == 0 || e.forward[0] != folder {
-			return nil, context.Canceled
+			rejected = true
+		} else {
+			e.back = append(e.back, e.folder)
+			e.forward = e.forward[1:]
+			e.folder = folder
 		}
-		e.back = append(e.back, e.folder)
-		e.forward = e.forward[1:]
-		e.folder = folder
+	}
+	if rejected {
+		e.mu.Unlock()
+		return nil, context.Canceled
 	}
 	e.entries = append([]Entry(nil), entries...)
-	return e.entriesCopyLocked(), nil
+	e.selection = nil
+	e.folderCounts[folder] = len(entries)
+	newFolder := e.folder
+	result := e.entriesCopyLocked()
+	e.mu.Unlock()
+
+	e.applyFolderSizeNavigation(oldFolder, newFolder, ctx)
+	return result, nil
 }
 
 func (e *Explorer) entriesCopyLocked() []Entry {
