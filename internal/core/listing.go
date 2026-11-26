@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -10,9 +11,11 @@ import (
 // Explorer turns FileSystem results into the Entries shown by the UI. It is
 // the primary test seam for browsing behaviour.
 type Explorer struct {
-	files FileSystem
+	files    FileSystem
+	metadata *MetadataLoader
 
-	mu       sync.Mutex
+	mu       sync.RWMutex
+	status   string
 	folder   string
 	entries  []Entry
 	back     []string
@@ -21,13 +24,21 @@ type Explorer struct {
 	listGen  uint64
 }
 
-// NewExplorer creates an Explorer backed by a FileSystem adapter.
+// NewExplorer creates an Explorer backed by a FileSystem adapter. Common
+// Metadata Fields are filled from FileInfo; Photo metadata is left blank.
 func NewExplorer(files FileSystem) *Explorer {
 	return &Explorer{files: files}
 }
 
+// NewExplorerWithMetadata creates an Explorer that also reads Photo Metadata
+// Fields through a bounded, cancellable MetadataLoader.
+func NewExplorerWithMetadata(files FileSystem, reader MetadataReader, workers int) *Explorer {
+	return &Explorer{files: files, metadata: NewMetadataLoader(reader, workers)}
+}
+
 // ListFolder returns the Entries of a Folder in default order: Folders before
-// Files, then Name ascending and case-insensitively.
+// Files, then Name ascending and case-insensitively. Photo Metadata Fields
+// are blank for Folders, Non-photo files and unreadable Photos.
 func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, error) {
 	infos, err := e.files.List(ctx, folder)
 	if err != nil {
@@ -39,15 +50,26 @@ func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, erro
 		if info.IsFolder {
 			kind = FolderKind
 		}
+		typeName := TypeName(info)
 		entries = append(entries, Entry{
 			Name:     info.Name,
 			Path:     info.Path,
 			Kind:     kind,
-			Type:     TypeName(info),
+			Type:     typeName,
 			Size:     info.Size,
 			SizeText: FormatSize(info.Size),
+			Metadata: Metadata{
+				Name:        info.Name,
+				Type:        typeName,
+				Size:        info.Size,
+				Created:     info.Created,
+				Modified:    info.Modified,
+				Owner:       info.Owner,
+				Permissions: info.Permissions,
+			},
 		})
 	}
+	e.applyMetadata(ctx, infos, entries)
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].Kind != entries[j].Kind {
 			return entries[i].Kind == FolderKind
@@ -59,4 +81,71 @@ func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, erro
 		return entries[i].Name < entries[j].Name
 	})
 	return entries, nil
+}
+
+// applyMetadata attaches Photo metadata to the matching Entries, records
+// failures as a status message and classifies the Folder.
+func (e *Explorer) applyMetadata(ctx context.Context, infos []FileInfo, entries []Entry) {
+	byPath := make(map[string]int, len(entries))
+	for i, entry := range entries {
+		byPath[entry.Path] = i
+	}
+	if e.metadata != nil {
+		reads := e.metadata.Load(ctx, infos)
+		problems := make([]string, 0, len(reads))
+		for _, read := range reads {
+			index, ok := byPath[read.File.Path]
+			if !ok {
+				continue
+			}
+			if read.Err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", read.File.Name, read.Err))
+				continue
+			}
+			entries[index].Metadata = mergePhotoMetadata(entries[index].Metadata, read.Metadata)
+		}
+		e.setStatus(strings.Join(problems, "; "))
+	}
+	photoFolder := false
+	for i := range entries {
+		if entries[i].Kind == FileKind && entries[i].Metadata.HasPhotoValues() {
+			photoFolder = true
+			break
+		}
+	}
+	if photoFolder {
+		for i := range entries {
+			if entries[i].Kind == FolderKind {
+				entries[i].IsPhotoFolder = true
+			}
+		}
+	}
+}
+
+// mergePhotoMetadata copies only Photo Metadata Fields, keeping core's
+// filesystem-derived common fields authoritative.
+func mergePhotoMetadata(base, photo Metadata) Metadata {
+	base.DateTaken = photo.DateTaken
+	base.Camera = photo.Camera
+	base.Lens = photo.Lens
+	base.FocalLength = photo.FocalLength
+	base.ExposureTime = photo.ExposureTime
+	base.ISO = photo.ISO
+	base.Aperture = photo.Aperture
+	base.Resolution = photo.Resolution
+	return base
+}
+
+func (e *Explorer) setStatus(status string) {
+	e.mu.Lock()
+	e.status = status
+	e.mu.Unlock()
+}
+
+// Status returns a non-modal status message for the last Folder listing, such
+// as an unreadable Photo. It is empty when nothing went wrong.
+func (e *Explorer) Status() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.status
 }

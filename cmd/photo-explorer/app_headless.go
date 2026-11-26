@@ -17,10 +17,13 @@ func newApp() fyne.App {
 	return test.NewApp()
 }
 
-func run(application fyne.App, _ fyne.Window, entries []core.Entry) {
+func run(application fyne.App, _ fyne.Window, entries []core.Entry, status string) {
 	fmt.Println("Photo Explorer headless smoke test:")
 	for _, entry := range entries {
-		fmt.Printf("%s\t%s\t%s\n", entry.Name, entry.Type, entry.SizeText)
+		fmt.Printf("%s\t%s\t%s\t%s\n", entry.Name, entry.Type, entry.SizeText, entry.Metadata.FieldText(core.DateTakenField))
+	}
+	if status != "" {
+		fmt.Printf("status: %s\n", status)
 	}
 	application.Quit()
 }

@@ -17,6 +17,13 @@ func (f fakeFileSystem) List(context.Context, string) ([]core.FileInfo, error) {
 	return append([]core.FileInfo(nil), f.infos...), f.err
 }
 
+func commonEntry(name, path string, kind core.Kind, typeName string, size int64, sizeText string) core.Entry {
+	return core.Entry{
+		Name: name, Path: path, Kind: kind, Type: typeName, Size: size, SizeText: sizeText,
+		Metadata: core.Metadata{Name: name, Type: typeName, Size: size},
+	}
+}
+
 func TestExplorerListsStartFolderEntriesWithNameTypeAndSize(t *testing.T) {
 	files := fakeFileSystem{infos: []core.FileInfo{
 		{Name: "notes.txt", Path: "/start/notes.txt", Size: 12},
@@ -32,11 +39,11 @@ func TestExplorerListsStartFolderEntriesWithNameTypeAndSize(t *testing.T) {
 	}
 
 	want := []core.Entry{
-		{Name: "sub", Path: "/start/sub", Kind: core.FolderKind, Type: "Folder", Size: 4096, SizeText: "4.0 KiB"},
-		{Name: "holiday.jpg", Path: "/start/holiday.jpg", Kind: core.FileKind, Type: "JPEG Photo", Size: 2048, SizeText: "2.0 KiB"},
-		{Name: "noext", Path: "/start/noext", Kind: core.FileKind, Type: "File", Size: 7, SizeText: "7 B"},
-		{Name: "notes.txt", Path: "/start/notes.txt", Kind: core.FileKind, Type: "Text File", Size: 12, SizeText: "12 B"},
-		{Name: "Raw.CR2", Path: "/start/Raw.CR2", Kind: core.FileKind, Type: "CR2 Photo", Size: 4096, SizeText: "4.0 KiB"},
+		commonEntry("sub", "/start/sub", core.FolderKind, "Folder", 4096, "4.0 KiB"),
+		commonEntry("holiday.jpg", "/start/holiday.jpg", core.FileKind, "JPEG Photo", 2048, "2.0 KiB"),
+		commonEntry("noext", "/start/noext", core.FileKind, "File", 7, "7 B"),
+		commonEntry("notes.txt", "/start/notes.txt", core.FileKind, "Text File", 12, "12 B"),
+		commonEntry("Raw.CR2", "/start/Raw.CR2", core.FileKind, "CR2 Photo", 4096, "4.0 KiB"),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ListFolder entries:\n got: %#v\nwant: %#v", got, want)
