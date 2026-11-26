@@ -10,6 +10,7 @@ import (
 
 	"github.com/jvaltteri/photo-explorer/internal/adapters/config"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
+	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 	"github.com/jvaltteri/photo-explorer/internal/ui"
 )
@@ -28,7 +29,9 @@ func main() {
 		folder = *startFolder
 	}
 
-	explorer := core.NewExplorer(localfs.New())
+	// Four background readers keep the UI responsive on large Folders; the
+	// loader cancels outstanding work when ctx is cancelled on navigation.
+	explorer := core.NewExplorerWithMetadata(localfs.New(), metadata.New(), 4)
 	shell, err := ui.NewShell(ctx, explorer, folder)
 	if err != nil {
 		log.Fatalf("open start Folder %q: %v", folder, err)
@@ -38,5 +41,5 @@ func main() {
 	window := application.NewWindow("Photo Explorer — " + folder)
 	window.SetContent(shell.CanvasObject())
 	window.Resize(fyne.NewSize(900, 600))
-	run(application, window, shell.Entries())
+	run(application, window, shell.Entries(), shell.Status())
 }

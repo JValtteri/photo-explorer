@@ -26,6 +26,13 @@ type Entry struct {
 	Type     string
 	Size     int64
 	SizeText string
+
+	// Metadata holds all fifteen Metadata Fields for this Entry.
+	Metadata Metadata
+
+	// IsPhotoFolder marks a Folder containing at least one Photo whose
+	// metadata was read successfully. It is false for Files.
+	IsPhotoFolder bool
 }
 
 var photoTypes = map[string]string{
