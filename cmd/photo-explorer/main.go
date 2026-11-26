@@ -45,8 +45,8 @@ func main() {
 	application := newApp()
 	window := application.NewWindow("Photo Explorer — " + folder)
 	window.SetContent(shell.CanvasObject())
+	shell.AttachWindow(window)
 	window.Resize(fyne.NewSize(900, 600))
-	shell.SetWindow(window)
 	window.SetOnClosed(func() {
 		if err := panel.Save(ctx); err != nil {
 			log.Printf("save preview panel state: %v", err)

@@ -46,6 +46,21 @@ type folderScan struct {
 	generation uint64
 }
 
+// forgetFolderSize drops a Folder's cached or in-flight size scan so the next
+// listing starts a fresh measurement. Operations call this after changing the
+// contents of the current Folder.
+func (e *Explorer) forgetFolderSize(folder string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if scan, ok := e.scans[folder]; ok {
+		if scan.away != nil {
+			scan.away.Stop()
+		}
+		scan.cancel()
+		delete(e.scans, folder)
+	}
+}
+
 // applyFolderSizeNavigation starts a scan for the Folder being shown and gives
 // the Folder left behind its grace period. It runs after a successful listing
 // so it never duplicates the navigation logic in runList.
