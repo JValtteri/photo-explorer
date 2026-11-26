@@ -12,6 +12,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -33,6 +34,7 @@ type Shell struct {
 	forwardButton *widget.Button
 	upButton      *widget.Button
 	treeButton    *widget.Button
+	selectButton  *widget.Button
 	split         *container.Split
 	tree          *widget.Tree
 
@@ -52,6 +54,7 @@ type Shell struct {
 	previewFieldsButton  *widget.Button
 	previewImage         *canvas.Image
 	previewPlaceholder   *widget.Label
+	previewPile          *fyne.Container
 	previewFields        *widget.Label
 	previewStatus        *widget.Label
 	previewConfig        *fyne.Container
@@ -157,13 +160,29 @@ func (s *Shell) newTable() {
 		if id.Row < 0 || id.Row >= len(s.entries) {
 			return
 		}
-		s.explorer.SetSelection([]string{s.entries[id.Row].Path})
-		s.focusEntry(id)
+		paths := []string{s.entries[id.Row].Path}
+		// Ctrl-click adds to the selection; a plain click starts a new one.
+		// Fyne's Table highlights one cell, but the selection itself lives in
+		// core and may hold several Entries.
+		if selectionModifier()&fyne.KeyModifierControl != 0 {
+			for _, entry := range s.explorer.Selection() {
+				if entry.Path != paths[0] {
+					paths = append(paths, entry.Path)
+				}
+			}
+		}
+		s.explorer.SetSelection(paths)
+		s.focusSelection(s.explorer.Selection(), s.photoFolderFor(s.entries[id.Row]))
+		s.refreshNavigation()
 	}
 	s.table.OnUnselected = func(widget.TableCellID) {
+		if selectionModifier()&fyne.KeyModifierControl != 0 {
+			return
+		}
 		s.explorer.SetSelection(nil)
 		s.previewSeq.Add(1)
 		s.clearPreview()
+		s.refreshNavigation()
 	}
 }
 
@@ -182,6 +201,7 @@ func (s *Shell) newNavigation() {
 		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Up(ctx) })
 	})
 	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
+	s.selectButton = widget.NewButton("Select all", s.toggleSelectAll)
 	s.previewToggleButton = widget.NewButton("Hide preview", s.togglePreview)
 	s.navBar = container.NewHBox()
 }
@@ -245,7 +265,7 @@ func (s *Shell) folderName(folder string) string {
 }
 
 func (s *Shell) refreshNavigation() {
-	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton, s.previewToggleButton}
+	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton, s.selectButton, s.previewToggleButton}
 	for _, crumb := range s.explorer.Breadcrumbs() {
 		target := crumb.Path
 		objects = append(objects, widget.NewButton(crumb.Name, func() { s.navigateTo(target) }))
@@ -255,6 +275,27 @@ func (s *Shell) refreshNavigation() {
 	setState(s.backButton, s.explorer.CanBack())
 	setState(s.forwardButton, s.explorer.CanForward())
 	setState(s.upButton, s.explorer.CanUp())
+	setState(s.selectButton, len(s.entries) > 0)
+	if len(s.entries) > 0 && len(s.explorer.Selection()) == len(s.entries) {
+		s.selectButton.SetText("Clear selection")
+	} else {
+		s.selectButton.SetText("Select all")
+	}
+}
+
+// selectionModifier reads the keys held during a table click. The headless
+// software driver does not implement desktop.Driver, so it reports no
+// modifiers there; the Select all button still offers multi-selection.
+func selectionModifier() fyne.KeyModifier {
+	application := fyne.CurrentApp()
+	if application == nil {
+		return 0
+	}
+	driver, ok := application.Driver().(desktop.Driver)
+	if !ok {
+		return 0
+	}
+	return driver.CurrentKeyModifiers()
 }
 
 func setState(button *widget.Button, enabled bool) {
@@ -275,6 +316,29 @@ func (s *Shell) toggleTree() {
 		s.treeButton.SetText("Show tree")
 	}
 	s.split.Refresh()
+}
+
+// toggleSelectAll selects every Entry in the current Folder, or clears the
+// selection when all are already selected. It makes the Pile preview reachable
+// without a pointer driver that reports Ctrl-click modifiers.
+func (s *Shell) toggleSelectAll() {
+	selected := s.explorer.Selection()
+	if len(selected) == len(s.entries) && len(s.entries) > 0 {
+		selected = s.explorer.SetSelection(nil)
+	} else {
+		paths := make([]string, 0, len(s.entries))
+		for _, entry := range s.entries {
+			paths = append(paths, entry.Path)
+		}
+		selected = s.explorer.SetSelection(paths)
+	}
+	if len(selected) == 0 {
+		s.previewSeq.Add(1)
+		s.clearPreview()
+	} else {
+		s.focusSelection(selected, s.photoFolderFor(selected[0]))
+	}
+	s.refreshNavigation()
 }
 
 func (s *Shell) navigateTo(folder string) {

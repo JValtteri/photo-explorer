@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"fyne.io/fyne/v2"
@@ -24,6 +25,12 @@ func run(application fyne.App, _ fyne.Window, entries []core.Entry, status strin
 	}
 	if status != "" {
 		fmt.Printf("status: %s\n", status)
+	}
+	if len(entries) > 1 {
+		// A nil Previewer exercises the headless fallback: every selected
+		// Entry becomes a glyph and the status stays non-modal.
+		view := core.NewPreviewPanel(nil, nil).FocusSelection(context.Background(), entries, false)
+		fmt.Printf("pile preview: %d tiles, status %q\n", len(view.Pile.Tiles), view.Status)
 	}
 	application.Quit()
 }

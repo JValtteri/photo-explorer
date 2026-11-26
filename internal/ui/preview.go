@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -27,6 +28,8 @@ func (s *Shell) newPreview() {
 	s.previewImage.Hide()
 	s.previewPlaceholder = widget.NewLabel("No preview available")
 	s.previewPlaceholder.Alignment = fyne.TextAlignCenter
+	s.previewPile = container.NewVBox()
+	s.previewPile.Hide()
 
 	s.previewFields = widget.NewLabel("")
 	s.previewFields.Wrapping = fyne.TextWrapWord
@@ -39,7 +42,7 @@ func (s *Shell) newPreview() {
 
 	s.previewConfig = container.NewVBox()
 	s.previewConfig.Hide()
-	imageArea := container.NewStack(s.previewImage, s.previewPlaceholder)
+	imageArea := container.NewStack(s.previewImage, s.previewPlaceholder, s.previewPile)
 	details := container.NewVSplit(imageArea, container.NewVScroll(s.previewFields))
 	details.Offset = 0.6
 	bottom := container.NewVBox(s.previewConfig, s.previewStatus)
@@ -104,15 +107,20 @@ func (s *Shell) syncPreviewWidth() {
 	}
 }
 
-func (s *Shell) focusEntry(id widget.TableCellID) {
-	if id.Row < 0 || id.Row >= len(s.entries) {
+// focusSelection renders one Entry as a single preview or several Entries as
+// a Pile preview. Only the newest render is applied to the panel.
+func (s *Shell) focusSelection(entries []core.Entry, photoFolder bool) {
+	if len(entries) == 0 {
 		return
 	}
-	entry := s.entries[id.Row]
-	photoFolder := s.photoFolderFor(entry)
 	seq := s.previewSeq.Add(1)
 	go func() {
-		view := s.panel.Focus(s.ctx, entry, photoFolder)
+		var view core.PreviewView
+		if len(entries) == 1 {
+			view = s.panel.Focus(s.ctx, entries[0], photoFolder)
+		} else {
+			view = s.panel.FocusSelection(s.ctx, entries, photoFolder)
+		}
 		fyne.Do(func() {
 			if seq == s.previewSeq.Load() {
 				s.updatePreview(view)
@@ -148,31 +156,82 @@ func (s *Shell) photoFolderFor(entry core.Entry) bool {
 }
 
 func (s *Shell) updatePreview(view core.PreviewView) {
-	if len(view.Image.Data) > 0 {
-		s.previewImage.Resource = fyne.NewStaticResource("preview.jpg", append([]byte(nil), view.Image.Data...))
-		s.previewImage.Refresh()
-		s.previewImage.Show()
-		s.previewPlaceholder.Hide()
-	} else {
-		s.previewImage.Resource = nil
-		s.previewImage.Refresh()
+	if view.Pile != nil {
 		s.previewImage.Hide()
-		s.previewPlaceholder.Show()
+		s.previewPlaceholder.Hide()
+		s.renderPile(view.Pile)
+		s.previewPile.Show()
+	} else {
+		s.previewPile.Hide()
+		if len(view.Image.Data) > 0 {
+			s.previewImage.Resource = fyne.NewStaticResource("preview.jpg", append([]byte(nil), view.Image.Data...))
+			s.previewImage.Refresh()
+			s.previewImage.Show()
+			s.previewPlaceholder.Hide()
+		} else {
+			s.previewImage.Resource = nil
+			s.previewImage.Refresh()
+			s.previewImage.Hide()
+			s.previewPlaceholder.Show()
+		}
 	}
 	s.previewFields.SetText(previewFieldText(view.Fields))
 	s.previewStatus.SetText(view.Status)
-	setState(s.previewDevelopButton, core.IsRawName(view.Entry.Name) && view.Mode != core.PreviewDeveloped)
+	setState(s.previewDevelopButton, view.Pile == nil &&
+		core.IsRawName(view.Entry.Name) && view.Mode != core.PreviewDeveloped)
 	if s.previewPhotoProfile != view.PhotoFolder {
 		s.previewPhotoProfile = view.PhotoFolder
 		s.rebuildPreviewConfig(view.PhotoFolder)
 	}
 }
 
+// renderPile lays out the core-built Pile tiles. Decoded Photos show their
+// image; every other tile uses the glyph named by core. The UI never decodes
+// images or inspects the filesystem.
+func (s *Shell) renderPile(pile *core.PilePreview) {
+	header := widget.NewLabel(fmt.Sprintf("Pile preview — %d Entries", len(pile.Tiles)))
+	header.TextStyle.Bold = true
+	tiles := make([]fyne.CanvasObject, 0, len(pile.Tiles))
+	for _, tile := range pile.Tiles {
+		var content fyne.CanvasObject
+		if len(tile.Image.Data) > 0 {
+			image := canvas.NewImageFromResource(fyne.NewStaticResource(
+				tile.Name+".jpg", append([]byte(nil), tile.Image.Data...),
+			))
+			image.FillMode = canvas.ImageFillContain
+			image.SetMinSize(fyne.NewSize(72, 48))
+			content = image
+		} else {
+			content = container.NewCenter(widget.NewIcon(pileGlyphResource(tile.Glyph)))
+		}
+		name := widget.NewLabel(tile.Name)
+		name.Alignment = fyne.TextAlignCenter
+		name.Truncation = fyne.TextTruncateEllipsis
+		tiles = append(tiles, container.NewBorder(nil, name, nil, nil, content))
+	}
+	grid := container.NewGridWrap(fyne.NewSize(104, 96), tiles...)
+	s.previewPile.Objects = []fyne.CanvasObject{header, container.NewVScroll(grid)}
+	s.previewPile.Refresh()
+}
+
+func pileGlyphResource(glyph core.PileGlyph) fyne.Resource {
+	switch glyph {
+	case core.PilePhotoGlyph:
+		return theme.FileImageIcon()
+	case core.PileFolderGlyph:
+		return theme.FolderIcon()
+	default:
+		return theme.FileIcon()
+	}
+}
+
 func (s *Shell) clearPreview() {
+	s.panel.Clear()
 	s.previewImage.Resource = nil
 	s.previewImage.Refresh()
 	s.previewImage.Hide()
 	s.previewPlaceholder.Show()
+	s.previewPile.Hide()
 	s.previewFields.SetText("")
 	s.previewStatus.SetText("")
 	setState(s.previewDevelopButton, false)
