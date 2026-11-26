@@ -75,6 +75,78 @@ func TestExplorerCanCancelPermanentDeleteWhenTrashIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestExplorerDeletesMixedSelectionByTrashability(t *testing.T) {
+	files := newTestFS("/photos",
+		testFSEntry{name: "trashable.jpg", size: 12},
+		testFSEntry{name: "permanent.txt", size: 12},
+	)
+	files.trashByPath = map[string]bool{
+		"/photos/trashable.jpg": true,
+		"/photos/permanent.txt": false,
+	}
+	explorer := mustExplorer(t, files)
+	ctx := context.Background()
+	if _, err := explorer.Open(ctx, "/photos"); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	confirmed := 0
+	entries, err := explorer.Delete(ctx, []string{"/photos/trashable.jpg", "/photos/permanent.txt"},
+		func(warning string, paths []string) bool {
+			confirmed++
+			if warning != core.PermanentDeleteWarning {
+				t.Errorf("warning: got %q, want %q", warning, core.PermanentDeleteWarning)
+			}
+			if want := []string{"/photos/permanent.txt"}; !reflect.DeepEqual(paths, want) {
+				t.Errorf("confirmation paths: got %v, want only non-trashable %v", paths, want)
+			}
+			return true
+		})
+	if err != nil {
+		t.Fatalf("Delete mixed selection: %v", err)
+	}
+	if confirmed != 1 {
+		t.Errorf("confirmation calls: got %d, want 1", confirmed)
+	}
+	if got, want := files.trashed, []string{"/photos/trashable.jpg"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("trashed Entries: got %v, want %v", got, want)
+	}
+	if got, want := files.permanentlyDeleted, []string{"/photos/permanent.txt"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("permanently deleted Entries: got %v, want %v", got, want)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("Entries after mixed Delete: %v", entryNames(entries))
+	}
+}
+
+func TestExplorerMixedDeleteCancellationChangesNothing(t *testing.T) {
+	files := newTestFS("/photos",
+		testFSEntry{name: "trashable.jpg", size: 12},
+		testFSEntry{name: "permanent.txt", size: 12},
+	)
+	files.trashByPath = map[string]bool{
+		"/photos/trashable.jpg": true,
+		"/photos/permanent.txt": false,
+	}
+	explorer := mustExplorer(t, files)
+	ctx := context.Background()
+	if _, err := explorer.Open(ctx, "/photos"); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	if _, err := explorer.Delete(ctx, []string{"/photos/trashable.jpg", "/photos/permanent.txt"},
+		func(string, []string) bool { return false }); !errors.Is(err, core.ErrDeleteCancelled) {
+		t.Fatalf("cancelled mixed Delete: got %v, want ErrDeleteCancelled", err)
+	}
+	if len(files.trashed) != 0 || len(files.permanentlyDeleted) != 0 {
+		t.Errorf("cancelled mixed Delete changed the filesystem: trashed=%v deleted=%v",
+			files.trashed, files.permanentlyDeleted)
+	}
+	if got := entryNames(explorer.Entries()); !reflect.DeepEqual(got, []string{"permanent.txt", "trashable.jpg"}) {
+		t.Errorf("Entries after cancelled mixed Delete: %v", got)
+	}
+}
+
 func TestExplorerDeletesPermanentlyOnlyAfterWarningIsConfirmed(t *testing.T) {
 	files := newTestFS("/photos", testFSEntry{name: "notes.txt", size: 12})
 	files.trashOK = false

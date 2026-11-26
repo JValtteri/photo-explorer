@@ -109,13 +109,13 @@ func NormalizePreferences(prefs, defaults Preferences) Preferences {
 	}
 	normalized.PhotoFolder = normalizeDetailProfile(prefs.PhotoFolder, defaults.PhotoFolder)
 	normalized.RegularFolder = normalizeDetailProfile(prefs.RegularFolder, defaults.RegularFolder)
-	if prefs.Sort.Direction <= SortDescending && prefs.Sort.Direction != SortDefault && validField(prefs.Sort.Field) {
+	if prefs.Sort.Direction <= SortDescending && prefs.Sort.Direction != SortDefault && IsKnownField(prefs.Sort.Field) {
 		normalized.Sort = prefs.Sort
 	}
 	normalized.PreviewOpen = cloneBoolPtr(prefs.PreviewOpen)
 	normalized.PreviewWidth = prefs.PreviewWidth
-	normalized.PreviewPhotoFields = cloneFields(prefs.PreviewPhotoFields)
-	normalized.PreviewRegularFields = cloneFields(prefs.PreviewRegularFields)
+	normalized.PreviewPhotoFields = CloneFields(prefs.PreviewPhotoFields)
+	normalized.PreviewRegularFields = CloneFields(prefs.PreviewRegularFields)
 	return normalized
 }
 
@@ -133,7 +133,7 @@ func newDetailProfile(fields []MetadataField) DetailProfile {
 func normalizeDetailProfile(profile, defaults DetailProfile) DetailProfile {
 	normalized := newDetailProfile(defaults.Fields)
 	if profile.Fields != nil {
-		normalized.Fields = validFields(profile.Fields)
+		normalized.Fields = ValidateFields(profile.Fields)
 	}
 	for _, field := range AllMetadataFields {
 		if width := profile.Widths[field]; width >= MinFieldWidth {
@@ -150,35 +150,13 @@ func defaultWidth(field MetadataField) int {
 	return DefaultFieldWidth
 }
 
-func validFields(fields []MetadataField) []MetadataField {
-	result := make([]MetadataField, 0, len(fields))
-	seen := make(map[MetadataField]bool, len(fields))
-	for _, field := range fields {
-		if !validField(field) || seen[field] {
-			continue
-		}
-		seen[field] = true
-		result = append(result, field)
-	}
-	return result
-}
-
-func validField(field MetadataField) bool {
-	for _, known := range AllMetadataFields {
-		if field == known {
-			return true
-		}
-	}
-	return false
-}
-
 func clonePreferences(prefs Preferences) Preferences {
 	clone := prefs
 	clone.PhotoFolder = cloneDetailProfile(prefs.PhotoFolder)
 	clone.RegularFolder = cloneDetailProfile(prefs.RegularFolder)
 	clone.PreviewOpen = cloneBoolPtr(prefs.PreviewOpen)
-	clone.PreviewPhotoFields = cloneFields(prefs.PreviewPhotoFields)
-	clone.PreviewRegularFields = cloneFields(prefs.PreviewRegularFields)
+	clone.PreviewPhotoFields = CloneFields(prefs.PreviewPhotoFields)
+	clone.PreviewRegularFields = CloneFields(prefs.PreviewRegularFields)
 	return clone
 }
 
@@ -199,8 +177,8 @@ func explorerPreferencesForSave(current, latest Preferences) Preferences {
 func previewPreferencesForSave(current, latest Preferences) Preferences {
 	latest.PreviewOpen = cloneBoolPtr(current.PreviewOpen)
 	latest.PreviewWidth = current.PreviewWidth
-	latest.PreviewPhotoFields = cloneFields(current.PreviewPhotoFields)
-	latest.PreviewRegularFields = cloneFields(current.PreviewRegularFields)
+	latest.PreviewPhotoFields = CloneFields(current.PreviewPhotoFields)
+	latest.PreviewRegularFields = CloneFields(current.PreviewRegularFields)
 	return latest
 }
 
@@ -213,7 +191,7 @@ func cloneBoolPtr(value *bool) *bool {
 }
 
 func cloneDetailProfile(profile DetailProfile) DetailProfile {
-	clone := DetailProfile{Fields: cloneFields(profile.Fields)}
+	clone := DetailProfile{Fields: CloneFields(profile.Fields)}
 	if profile.Widths != nil {
 		clone.Widths = make(map[MetadataField]int, len(profile.Widths))
 		for field, width := range profile.Widths {

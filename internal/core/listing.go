@@ -108,7 +108,11 @@ func (e *Explorer) applyMetadata(ctx context.Context, infos []FileInfo, entries 
 		}
 		e.setStatus(strings.Join(problems, "; "))
 	}
-	if folderHasPhotoMetadata(entries) {
+	photoFolder := folderHasPhotoMetadata(entries)
+	e.mu.Lock()
+	e.folderIsPhoto = photoFolder
+	e.mu.Unlock()
+	if photoFolder {
 		for i := range entries {
 			if entries[i].Kind == FolderKind {
 				entries[i].IsPhotoFolder = true

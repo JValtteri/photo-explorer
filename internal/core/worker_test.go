@@ -35,6 +35,9 @@ func TestExplorerClassifiesPhotoFolderAndReportsUnreadablePhotoInStatus(t *testi
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)
 	}
+	if !explorer.IsPhotoFolder() {
+		t.Error("IsPhotoFolder: got false for a Folder with readable Photo metadata")
+	}
 	photoFolder := false
 	for _, entry := range entries {
 		if entry.Kind == core.FolderKind {
@@ -63,6 +66,9 @@ func TestExplorerClassifiesPhotoFolderAndReportsUnreadablePhotoInStatus(t *testi
 	entries, err = plain.ListFolder(context.Background(), "/p")
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)
+	}
+	if plain.IsPhotoFolder() {
+		t.Error("IsPhotoFolder: got true for a Folder with no readable Photo metadata")
 	}
 	for _, entry := range entries {
 		if entry.Kind == core.FolderKind && entry.IsPhotoFolder {

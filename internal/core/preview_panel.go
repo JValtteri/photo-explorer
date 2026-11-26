@@ -107,22 +107,8 @@ func (p *PreviewPanel) Save(ctx context.Context) error {
 	p.mu.RLock()
 	current := clonePreferences(p.prefs)
 	p.mu.RUnlock()
-	if err := savePreviewPreferences(ctx, p.config, current); err != nil {
+	if err := savePreferences(ctx, p.config, current, mergePreviewPreferences); err != nil {
 		return fmt.Errorf("save preview preferences: %w", err)
-	}
-	return nil
-}
-
-// savePreviewPreferences reloads the shared snapshot so a preview change never
-// rolls back detail profiles, widths, sort or the start Folder saved by the
-// Explorer since this panel was loaded.
-func savePreviewPreferences(ctx context.Context, config Configuration, current Preferences) error {
-	latest, err := config.Load(ctx)
-	if err != nil {
-		return fmt.Errorf("load preferences before save: %w", err)
-	}
-	if err := config.Save(ctx, previewPreferencesForSave(current, latest)); err != nil {
-		return err
 	}
 	return nil
 }
@@ -168,13 +154,13 @@ func (p *PreviewPanel) SetWidth(ctx context.Context, width float32) error {
 func (p *PreviewPanel) Fields(photoFolder bool) []MetadataField {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return cloneFields(profileFields(p.prefs, photoFolder))
+	return CloneFields(profileFields(p.prefs, photoFolder))
 }
 
 // SetFields replaces the preview field list for one Folder profile. Unknown
 // fields and duplicates are ignored; the detail view profiles are untouched.
 func (p *PreviewPanel) SetFields(ctx context.Context, photoFolder bool, fields []MetadataField) error {
-	cleaned := cleanFields(fields)
+	cleaned := ValidateFields(fields)
 	return p.updateFields(ctx, photoFolder, func(current []MetadataField) []MetadataField {
 		return cleaned
 	})
@@ -182,7 +168,7 @@ func (p *PreviewPanel) SetFields(ctx context.Context, photoFolder bool, fields [
 
 // AddField appends a Metadata Field to one preview field list.
 func (p *PreviewPanel) AddField(ctx context.Context, photoFolder bool, field MetadataField) error {
-	if !knownField(field) {
+	if !IsKnownField(field) {
 		return fmt.Errorf("unknown Metadata Field %q", field)
 	}
 	return p.updateFields(ctx, photoFolder, func(current []MetadataField) []MetadataField {
@@ -212,12 +198,12 @@ func (p *PreviewPanel) RemoveField(ctx context.Context, photoFolder bool, field 
 // list. Out-of-range moves leave the list unchanged.
 func (p *PreviewPanel) MoveField(ctx context.Context, photoFolder bool, field MetadataField, delta int) error {
 	return p.updateFields(ctx, photoFolder, func(current []MetadataField) []MetadataField {
-		index := indexOfField(current, field)
+		index := FieldIndex(current, field)
 		target := index + delta
 		if index < 0 || target < 0 || target >= len(current) {
 			return current
 		}
-		moved := cloneFields(current)
+		moved := CloneFields(current)
 		moved[index], moved[target] = moved[target], moved[index]
 		return moved
 	})
@@ -394,7 +380,7 @@ func (p *PreviewPanel) update(ctx context.Context, mutate func(*Preferences)) er
 	if p.config == nil {
 		return nil
 	}
-	if err := savePreviewPreferences(ctx, p.config, prefs); err != nil {
+	if err := savePreferences(ctx, p.config, prefs, mergePreviewPreferences); err != nil {
 		return fmt.Errorf("save preview preferences: %w", err)
 	}
 	return nil
@@ -403,9 +389,9 @@ func (p *PreviewPanel) update(ctx context.Context, mutate func(*Preferences)) er
 func (p *PreviewPanel) updateFields(ctx context.Context, photoFolder bool, mutate func([]MetadataField) []MetadataField) error {
 	return p.update(ctx, func(prefs *Preferences) {
 		if photoFolder {
-			prefs.PreviewPhotoFields = mutate(cloneFields(prefs.PreviewPhotoFields))
+			prefs.PreviewPhotoFields = mutate(CloneFields(prefs.PreviewPhotoFields))
 		} else {
-			prefs.PreviewRegularFields = mutate(cloneFields(prefs.PreviewRegularFields))
+			prefs.PreviewRegularFields = mutate(CloneFields(prefs.PreviewRegularFields))
 		}
 	})
 }
@@ -426,10 +412,10 @@ func previewDefaults(prefs Preferences) Preferences {
 		prefs.PreviewWidth = MaxPreviewWidth
 	}
 	if prefs.PreviewPhotoFields == nil {
-		prefs.PreviewPhotoFields = cloneFields(DefaultPreviewPhotoFields)
+		prefs.PreviewPhotoFields = CloneFields(DefaultPreviewPhotoFields)
 	}
 	if prefs.PreviewRegularFields == nil {
-		prefs.PreviewRegularFields = cloneFields(DefaultPreviewRegularFields)
+		prefs.PreviewRegularFields = CloneFields(DefaultPreviewRegularFields)
 	}
 	return prefs
 }
@@ -439,43 +425,6 @@ func profileFields(prefs Preferences, photoFolder bool) []MetadataField {
 		return prefs.PreviewPhotoFields
 	}
 	return prefs.PreviewRegularFields
-}
-
-func cloneFields(fields []MetadataField) []MetadataField {
-	if fields == nil {
-		return nil
-	}
-	cloned := make([]MetadataField, len(fields))
-	copy(cloned, fields)
-	return cloned
-}
-
-func cleanFields(fields []MetadataField) []MetadataField {
-	cleaned := make([]MetadataField, 0, len(fields))
-	for _, field := range fields {
-		if knownField(field) && indexOfField(cleaned, field) < 0 {
-			cleaned = append(cleaned, field)
-		}
-	}
-	return cleaned
-}
-
-func knownField(field MetadataField) bool {
-	for _, candidate := range AllMetadataFields {
-		if candidate == field {
-			return true
-		}
-	}
-	return false
-}
-
-func indexOfField(fields []MetadataField, field MetadataField) int {
-	for i, candidate := range fields {
-		if candidate == field {
-			return i
-		}
-	}
-	return -1
 }
 
 func cloneView(view PreviewView) PreviewView {

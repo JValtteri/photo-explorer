@@ -71,7 +71,7 @@ func TestExplorerFieldHeaderCyclesAscendingDescendingAndDefault(t *testing.T) {
 		}
 	}
 
-	assertSort(core.SizeField, core.SortState{Field: core.SizeField, Direction: core.SortAscending}, []string{"a.txt", "m.txt", "z.txt", "Folder"})
+	assertSort(core.SizeField, core.SortState{Field: core.SizeField, Direction: core.SortAscending}, []string{"Folder", "a.txt", "m.txt", "z.txt"})
 	assertSort(core.SizeField, core.SortState{Field: core.SizeField, Direction: core.SortDescending}, []string{"Folder", "z.txt", "m.txt", "a.txt"})
 	assertSort(core.SizeField, core.SortState{Field: core.NameField, Direction: core.SortDefault}, []string{"Folder", "a.txt", "m.txt", "z.txt"})
 
@@ -168,14 +168,14 @@ func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
 	if err := explorer.ClickFieldHeader(ctx, core.ISOField); err != nil {
 		t.Fatalf("sort ISO ascending: %v", err)
 	}
-	missingLast := []string{"low.jpg", "high.jpg", "Folder", "missing.jpg", "z.txt"}
+	missingLast := []string{"Folder", "low.jpg", "high.jpg", "missing.jpg", "z.txt"}
 	if got := names(explorer.Entries()); !equalStrings(got, missingLast) {
 		t.Errorf("ISO ascending: got %v, want %v", got, missingLast)
 	}
 	if err := explorer.ClickFieldHeader(ctx, core.ISOField); err != nil {
 		t.Fatalf("sort ISO descending: %v", err)
 	}
-	wantDescending := []string{"high.jpg", "low.jpg", "Folder", "missing.jpg", "z.txt"}
+	wantDescending := []string{"Folder", "high.jpg", "low.jpg", "missing.jpg", "z.txt"}
 	if got := names(explorer.Entries()); !equalStrings(got, wantDescending) {
 		t.Errorf("ISO descending: got %v, want %v", got, wantDescending)
 	}
@@ -209,13 +209,13 @@ func TestExplorerRestoresPersistedSortOnRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if got, want := names(entries), []string{"low.jpg", "high.jpg", "Folder", "missing.jpg"}; !equalStrings(got, want) {
+	if got, want := names(entries), []string{"Folder", "low.jpg", "high.jpg", "missing.jpg"}; !equalStrings(got, want) {
 		t.Errorf("restored ascending sort: got %v, want %v", got, want)
 	}
 	if err := explorer.ClickFieldHeader(context.Background(), core.ISOField); err != nil {
 		t.Fatalf("reverse sort: %v", err)
 	}
-	if got, want := names(explorer.Entries()), []string{"high.jpg", "low.jpg", "Folder", "missing.jpg"}; !equalStrings(got, want) {
+	if got, want := names(explorer.Entries()), []string{"Folder", "high.jpg", "low.jpg", "missing.jpg"}; !equalStrings(got, want) {
 		t.Errorf("descending sort with missing last: got %v, want %v", got, want)
 	}
 }
