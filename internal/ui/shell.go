@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
@@ -50,14 +51,42 @@ type Shell struct {
 	treeNames    map[string]string
 	treeShown    bool
 	navSeq       atomic.Uint64
+
+	panel      *core.PreviewPanel
+	previewSeq atomic.Uint64
+
+	previewSplit         *container.Split
+	previewContent       *fyne.Container
+	previewToggleButton  *widget.Button
+	previewDevelopButton *widget.Button
+	previewFieldsButton  *widget.Button
+	previewImage         *canvas.Image
+	previewPlaceholder   *widget.Label
+	previewFields        *widget.Label
+	previewStatus        *widget.Label
+	previewConfig        *fyne.Container
+	previewPhotoProfile  bool
 }
 
 // NewShell opens a start Folder through core and builds its detail view with
-// breadcrumb, history and folder-tree navigation.
+// breadcrumb, history and folder-tree navigation. Callers that want the preview
+// panel use NewShellWithPreview.
 func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*Shell, error) {
+	return NewShellWithPreview(ctx, explorer, nil, folder)
+}
+
+// NewShellWithPreview builds the detail view and a collapsible preview panel.
+// The panel is the only consumer of the core.PreviewPanel in the UI.
+func NewShellWithPreview(ctx context.Context, explorer *core.Explorer, preview *core.PreviewPanel, folder string) (*Shell, error) {
 	entries, err := explorer.Open(ctx, folder)
 	if err != nil {
 		return nil, err
+	}
+	if preview == nil {
+		preview = core.NewPreviewPanel(nil, nil)
+	}
+	if err := preview.Load(ctx); err != nil {
+		log.Printf("load preview panel: %v", err)
 	}
 	shell := &Shell{
 		ctx:          ctx,
@@ -68,6 +97,7 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 		treeChildren: make(map[string][]widget.TreeNodeID),
 		treeNames:    make(map[string]string),
 		treeShown:    true,
+		panel:        preview,
 	}
 	shell.statusBar = widget.NewLabel("")
 	explorer.OnStatusChanged(func(status core.StatusBar) {
@@ -82,6 +112,9 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 	shell.tree = shell.newTree()
 	shell.split = container.NewHSplit(shell.tree, shell.table)
 	shell.split.Offset = 0.22
+	shell.newPreview()
+	shell.previewSplit = container.NewHSplit(shell.split, shell.previewContent)
+	shell.applyPreviewLayout()
 	shell.refreshNavigation()
 
 	// Metadata failures stay non-modal: a status label beside the detail view
@@ -96,7 +129,7 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 func (s *Shell) CanvasObject() fyne.CanvasObject {
 	bottom := container.NewVBox(s.status, s.statusBar)
 	return container.NewBorder(s.navBar, bottom, nil, nil,
-		container.NewBorder(s.nameBar, nil, nil, nil, s.split))
+		container.NewBorder(s.nameBar, nil, nil, nil, s.previewSplit))
 }
 
 // Entries returns the Entries currently shown in the detail view.
@@ -135,9 +168,14 @@ func (s *Shell) newTable() {
 		detail.SetColumnWidth(column, width)
 	}
 	s.table = &entryTable{Table: detail, selectedRow: -1}
-	s.table.OnSelected = s.selectEntry
+	s.table.OnSelected = func(id widget.TableCellID) {
+		s.selectEntry(id)
+		s.focusEntry(id)
+	}
 	s.table.OnUnselected = func(widget.TableCellID) {
 		s.clearSelection()
+		s.previewSeq.Add(1)
+		s.clearPreview()
 	}
 	s.table.onKey = s.handleDetailKey
 	s.table.onSecondary = s.showContextMenu
@@ -158,6 +196,7 @@ func (s *Shell) newNavigation() {
 		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Up(ctx) })
 	})
 	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
+	s.previewToggleButton = widget.NewButton("Hide preview", s.togglePreview)
 	s.pendingLabel = widget.NewLabel("")
 	s.navBar = container.NewHBox()
 }
@@ -221,7 +260,7 @@ func (s *Shell) folderName(folder string) string {
 }
 
 func (s *Shell) refreshNavigation() {
-	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton, s.pendingLabel}
+	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton, s.previewToggleButton, s.pendingLabel}
 	for _, crumb := range s.explorer.Breadcrumbs() {
 		target := crumb.Path
 		objects = append(objects, widget.NewButton(crumb.Name, func() { s.navigateTo(target) }))
@@ -274,6 +313,8 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 			s.entries = entries
 			s.clearSelection()
 			s.status.SetText(s.explorer.Status())
+			s.previewSeq.Add(1)
+			s.clearPreview()
 			s.table.UnselectAll()
 			s.table.Refresh()
 			s.refreshStatus()

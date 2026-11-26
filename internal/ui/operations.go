@@ -284,7 +284,7 @@ func (s *Shell) showContextMenu(id widget.TableCellID, position fyne.Position) {
 // AttachWindow registers keyboard shortcuts and enables destructive dialogs.
 // It is called by the composition root after the window exists.
 func (s *Shell) AttachWindow(window fyne.Window) {
-	s.window = window
+	s.SetWindow(window)
 	canvas := window.Canvas()
 	canvas.AddShortcut(&fyne.ShortcutCopy{}, func(fyne.Shortcut) { s.armOperation(operationCopy) })
 	canvas.AddShortcut(&fyne.ShortcutCut{}, func(fyne.Shortcut) { s.armOperation(operationMove) })
@@ -330,8 +330,13 @@ func (s *Shell) operate(action func(context.Context) ([]core.Entry, error)) {
 			s.entries = entries
 			s.clearSelection()
 			s.status.SetText(s.explorer.Status())
+			s.previewSeq.Add(1)
+			s.clearPreview()
 			s.table.Refresh()
 			s.refreshStatus()
+			s.treeChildren = make(map[string][]widget.TreeNodeID)
+			s.treeNames = make(map[string]string)
+			s.tree.Refresh()
 			s.refreshNavigation()
 		})
 	}()
