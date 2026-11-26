@@ -46,6 +46,7 @@ type Shell struct {
 	forwardButton *widget.Button
 	upButton      *widget.Button
 	treeButton    *widget.Button
+	selectButton  *widget.Button
 	prefsButton   *widget.Button
 	split         *container.Split
 	tree          *widget.Tree
@@ -71,6 +72,7 @@ type Shell struct {
 	previewFieldsButton  *widget.Button
 	previewImage         *canvas.Image
 	previewPlaceholder   *widget.Label
+	previewPile          *fyne.Container
 	previewFields        *widget.Label
 	previewStatus        *widget.Label
 	previewConfig        *fyne.Container
@@ -179,13 +181,19 @@ func (s *Shell) newTable() {
 	s.table = &entryTable{Table: detail, selectedRow: -1}
 	s.applyColumnWidths()
 	s.table.OnSelected = func(id widget.TableCellID) {
+		// Ticket 03 owns selection mechanics (Shift-click ranges). Rendering
+		// follows whatever Entries that selection now contains.
 		s.selectEntry(id)
-		s.focusEntry(id)
+		if selected := s.selectedEntries(); len(selected) > 0 {
+			s.focusSelection(selected, s.photoFolderFor(selected[0]))
+		}
+		s.refreshNavigation()
 	}
 	s.table.OnUnselected = func(widget.TableCellID) {
 		s.clearSelection()
 		s.previewSeq.Add(1)
 		s.clearPreview()
+		s.refreshNavigation()
 	}
 	s.table.onKey = s.handleDetailKey
 	s.table.onSecondary = s.showContextMenu
@@ -243,6 +251,7 @@ func (s *Shell) newNavigation() {
 		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Up(ctx) })
 	})
 	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
+	s.selectButton = widget.NewButton("Select all", s.toggleSelectAll)
 	s.prefsButton = widget.NewButton("Preferences", s.togglePreferences)
 	s.previewToggleButton = widget.NewButton("Hide preview", s.togglePreview)
 	s.pendingLabel = widget.NewLabel("")
@@ -310,7 +319,7 @@ func (s *Shell) folderName(folder string) string {
 func (s *Shell) refreshNavigation() {
 	objects := []fyne.CanvasObject{
 		s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(),
-		s.treeButton, s.prefsButton, s.previewToggleButton, s.pendingLabel,
+		s.treeButton, s.selectButton, s.prefsButton, s.previewToggleButton, s.pendingLabel,
 	}
 	for _, crumb := range s.explorer.Breadcrumbs() {
 		target := crumb.Path
@@ -321,6 +330,12 @@ func (s *Shell) refreshNavigation() {
 	setState(s.backButton, s.explorer.CanBack())
 	setState(s.forwardButton, s.explorer.CanForward())
 	setState(s.upButton, s.explorer.CanUp())
+	setState(s.selectButton, len(s.entries) > 0)
+	if len(s.entries) > 0 && len(s.explorer.Selection()) == len(s.entries) {
+		s.selectButton.SetText("Clear selection")
+	} else {
+		s.selectButton.SetText("Select all")
+	}
 }
 
 func setState(button *widget.Button, enabled bool) {
@@ -341,6 +356,32 @@ func (s *Shell) toggleTree() {
 		s.treeButton.SetText("Show tree")
 	}
 	s.split.Refresh()
+}
+
+// toggleSelectAll selects every Entry in the current Folder, or clears the
+// selection when all are already selected. It keeps ticket 03's row state in
+// sync so file operations and the Pile preview see the same selection.
+func (s *Shell) toggleSelectAll() {
+	if len(s.selectedRows) == len(s.entries) && len(s.entries) > 0 {
+		s.clearSelection()
+	} else {
+		s.selectedRows = make(map[int]bool, len(s.entries))
+		for row := range s.entries {
+			s.selectedRows[row] = true
+		}
+		s.anchorRow = -1
+		s.syncSelection()
+		s.updatePendingLabel()
+		s.table.Refresh()
+	}
+	selected := s.selectedEntries()
+	if len(selected) == 0 {
+		s.previewSeq.Add(1)
+		s.clearPreview()
+	} else {
+		s.focusSelection(selected, s.photoFolderFor(selected[0]))
+	}
+	s.refreshNavigation()
 }
 
 func (s *Shell) navigateTo(folder string) {

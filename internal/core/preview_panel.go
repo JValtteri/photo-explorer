@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"strings"
 	"sync"
 )
 
@@ -12,7 +14,16 @@ const (
 	DefaultPreviewWidth float32 = 320
 	MinPreviewWidth     float32 = 200
 	MaxPreviewWidth     float32 = 640
+
+	// maxPileDecodedPhotos bounds preview work for a large selection. Every
+	// other Entry in the pile is represented by a glyph.
+	maxPileDecodedPhotos = 3
 )
+
+// MultipleSelectedText is displayed in the preview panel for a Metadata Field
+// whose value differs across the selected Entries. It is display-only: the
+// detail list always shows each Entry's own value.
+const MultipleSelectedText = "multiple selected"
 
 // DefaultPreviewPhotoFields is the Metadata Field list shown for a Photo
 // Folder until the user configures the preview panel.
@@ -34,10 +45,14 @@ type PreviewField struct {
 }
 
 // PreviewView is the complete, immutable snapshot rendered by the preview
-// panel. Metadata text comes from the focused Entry's already-merged Metadata,
-// so the panel uses exactly the same source precedence as the detail view.
+// panel. Metadata text comes from the selected Entries' already-merged
+// Metadata, so the panel uses exactly the same source precedence as the detail
+// view; differing values are aggregated into MultipleSelectedText here only.
 type PreviewView struct {
+	// Entry is set only for a single focused Entry. For a Pile preview it is
+	// zero and Pile carries the selected Entries' visual parts.
 	Entry       Entry
+	Pile        *PilePreview
 	PhotoFolder bool
 	Mode        PreviewMode
 	Fields      []PreviewField
@@ -46,18 +61,18 @@ type PreviewView struct {
 	Status      string
 }
 
-// PreviewPanel owns the focused Photo, the panel's open state and width, and
+// PreviewPanel owns the focused Entries, the panel's open state and width, and
 // the two independent preview field lists. It talks only to the Previewer and
 // Configuration ports, so core has no decoder libraries or filesystem calls.
 type PreviewPanel struct {
 	previewer Previewer
 	config    Configuration
 
-	mu    sync.RWMutex
-	prefs Preferences
-	entry Entry
-	photo bool
-	view  PreviewView
+	mu      sync.RWMutex
+	prefs   Preferences
+	entries []Entry
+	photo   bool
+	view    PreviewView
 }
 
 // NewPreviewPanel creates a preview panel. A nil Configuration keeps state in
@@ -212,17 +227,37 @@ func (p *PreviewPanel) MoveField(ctx context.Context, photoFolder bool, field Me
 // Entry. PhotoFolder selects the profile and is derived by the caller from
 // Folder classification.
 func (p *PreviewPanel) Focus(ctx context.Context, entry Entry, photoFolder bool) PreviewView {
-	return p.render(ctx, entry, photoFolder, PreviewEmbedded)
+	return p.render(ctx, []Entry{entry}, photoFolder, PreviewEmbedded)
 }
 
-// Develop re-renders the focused RAW Photo with the developer supplied to the
-// Previewer. A failure keeps the embedded preview visible and reports a
+// FocusSelection renders a Pile preview for several selected Entries. Metadata
+// Fields use the shared value when every Entry agrees and MultipleSelectedText
+// when they do not. Entries are copied, so later changes to caller slices do
+// not alter the panel's state.
+func (p *PreviewPanel) FocusSelection(ctx context.Context, entries []Entry, photoFolder bool) PreviewView {
+	return p.render(ctx, append([]Entry(nil), entries...), photoFolder, PreviewEmbedded)
+}
+
+// Develop re-renders one focused RAW Photo with the developer supplied to the
+// Previewer. A Pile preview has no single RAW development target, so it is
+// left unchanged. A failure keeps the embedded preview visible and reports a
 // non-modal status message.
 func (p *PreviewPanel) Develop(ctx context.Context) PreviewView {
 	p.mu.RLock()
-	entry, photoFolder := p.entry, p.photo
+	entries, photoFolder := append([]Entry(nil), p.entries...), p.photo
 	p.mu.RUnlock()
-	return p.render(ctx, entry, photoFolder, PreviewDeveloped)
+	if len(entries) != 1 {
+		return p.View()
+	}
+	return p.render(ctx, entries, photoFolder, PreviewDeveloped)
+}
+
+// Clear drops the focused Entries and the last rendered snapshot.
+func (p *PreviewPanel) Clear() {
+	p.mu.Lock()
+	p.entries = nil
+	p.view = PreviewView{}
+	p.mu.Unlock()
 }
 
 // View returns the last rendered snapshot.
@@ -232,48 +267,112 @@ func (p *PreviewPanel) View() PreviewView {
 	return cloneView(p.view)
 }
 
-func (p *PreviewPanel) render(ctx context.Context, entry Entry, photoFolder bool, mode PreviewMode) PreviewView {
+func (p *PreviewPanel) render(ctx context.Context, entries []Entry, photoFolder bool, mode PreviewMode) PreviewView {
 	p.mu.RLock()
 	previous := cloneView(p.view)
 	p.mu.RUnlock()
 	fields := p.Fields(photoFolder)
 	view := PreviewView{
-		Entry:       entry,
 		PhotoFolder: photoFolder,
 		Mode:        mode,
 		Fields:      make([]PreviewField, 0, len(fields)),
 	}
+	if len(entries) == 1 {
+		view.Entry = entries[0]
+	}
 	for _, field := range fields {
-		view.Fields = append(view.Fields, PreviewField{Name: field, Text: entry.Metadata.FieldText(field)})
+		view.Fields = append(view.Fields, PreviewField{
+			Name: field, Text: aggregatedFieldText(entries, field),
+		})
 	}
-	if p.previewer != nil {
-		request := corePreviewRequest(entry, mode)
-		image, err := p.previewer.Render(ctx, request)
-		if err == nil {
-			view.Image = image
-			view.Mode = mode
-		} else {
-			// A failed development leaves the embedded preview in place; a
-			// failed embedded render shows a placeholder instead.
-			if mode == PreviewDeveloped && previous.Mode == PreviewEmbedded &&
-				len(previous.Image.Data) > 0 && previous.Entry.Path == entry.Path {
-				view.Image = previous.Image
-				view.Mode = PreviewEmbedded
+
+	switch {
+	case len(entries) > 1:
+		view.Pile, view.Status = p.renderPile(ctx, entries)
+	case len(entries) == 1:
+		entry := entries[0]
+		if p.previewer != nil {
+			request := corePreviewRequest(entry, mode)
+			image, err := p.previewer.Render(ctx, request)
+			if err == nil {
+				view.Image = image
+				view.Mode = mode
+			} else {
+				// A failed development leaves the embedded preview in place; a
+				// failed embedded render shows a placeholder instead.
+				if mode == PreviewDeveloped && previous.Mode == PreviewEmbedded &&
+					len(previous.Image.Data) > 0 && previous.Entry.Path == entry.Path {
+					view.Image = previous.Image
+					view.Mode = PreviewEmbedded
+				}
+				view.Status = fmt.Sprintf("preview %s: %v", entry.Name, err)
 			}
-			view.Status = fmt.Sprintf("preview %s: %v", entry.Name, err)
+		} else {
+			view.Status = "preview adapter is not available"
 		}
-	} else {
-		view.Status = "preview adapter is not available"
+	default:
+		view.Status = "no Entries selected"
 	}
-	view.Placeholder = len(view.Image.Data) == 0
+	view.Placeholder = view.Pile == nil && len(view.Image.Data) == 0
 	if ctx.Err() != nil && view.Status == "" {
-		view.Status = fmt.Sprintf("preview %s: %v", entry.Name, ctx.Err())
+		view.Status = fmt.Sprintf("preview: %v", ctx.Err())
 	}
 	p.mu.Lock()
-	p.entry, p.photo = entry, photoFolder
+	p.entries, p.photo = entries, photoFolder
 	p.view = cloneView(view)
 	p.mu.Unlock()
 	return view
+}
+
+// renderPile decodes at most three Photos through the Previewer in selection
+// order. Every other Entry gets a glyph; failed Photo previews keep their
+// Photo glyph and are reported as a non-modal status message.
+func (p *PreviewPanel) renderPile(ctx context.Context, entries []Entry) (*PilePreview, string) {
+	pile := &PilePreview{Tiles: make([]PileTile, 0, len(entries))}
+	problems := make([]string, 0)
+	decoded := 0
+	reportedNoPreviewer := false
+	for _, entry := range entries {
+		glyph := glyphFor(entry)
+		tile := PileTile{Name: entry.Name, Glyph: glyph}
+		if glyph == PilePhotoGlyph && decoded < maxPileDecodedPhotos {
+			if p.previewer == nil {
+				if !reportedNoPreviewer {
+					problems = append(problems, "preview adapter is not available")
+					reportedNoPreviewer = true
+				}
+			} else {
+				decoded++
+				image, err := p.previewer.Render(ctx, corePreviewRequest(entry, PreviewEmbedded))
+				if err != nil {
+					problems = append(problems, fmt.Sprintf("preview %s: %v", entry.Name, err))
+				} else {
+					tile.Image = image
+				}
+			}
+		}
+		pile.Tiles = append(pile.Tiles, tile)
+	}
+	return pile, strings.Join(problems, "; ")
+}
+
+// aggregatedFieldText compares canonical values so that two Entries sharing a
+// display string for different values are not silently merged. Blank is a
+// shared value too; a mix of blank and non-blank values differs.
+func aggregatedFieldText(entries []Entry, field MetadataField) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	first := entries[0].Metadata.Value(field)
+	for _, entry := range entries[1:] {
+		if !reflect.DeepEqual(first, entry.Metadata.Value(field)) {
+			return MultipleSelectedText
+		}
+	}
+	if first == nil {
+		return ""
+	}
+	return entries[0].Metadata.FieldText(field)
 }
 
 func corePreviewRequest(entry Entry, mode PreviewMode) PreviewRequest {
@@ -382,5 +481,6 @@ func indexOfField(fields []MetadataField, field MetadataField) int {
 func cloneView(view PreviewView) PreviewView {
 	view.Fields = append([]PreviewField(nil), view.Fields...)
 	view.Image.Data = append([]byte(nil), view.Image.Data...)
+	view.Pile = clonePile(view.Pile)
 	return view
 }
