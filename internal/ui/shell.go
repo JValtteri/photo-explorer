@@ -4,6 +4,10 @@ package ui
 
 import (
 	"context"
+	"errors"
+	"log"
+	"path"
+	"sync/atomic"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -12,54 +16,54 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
-// Shell is the single-window detail view for one Folder.
+// Shell is the single-window detail view for one Folder. Navigation chrome
+// turns user gestures into core commands; all browsing still happens through
+// the core FileSystem port.
 type Shell struct {
-	entries []core.Entry
-	table   *widget.Table
-	status  *widget.Label
+	ctx      context.Context
+	explorer *core.Explorer
+	entries  []core.Entry
+	table    *widget.Table
+	status   *widget.Label
+
+	navBar        *fyne.Container
+	backButton    *widget.Button
+	forwardButton *widget.Button
+	upButton      *widget.Button
+	treeButton    *widget.Button
+	split         *container.Split
+	tree          *widget.Tree
+
+	treeChildren map[string][]widget.TreeNodeID
+	treeNames    map[string]string
+	treeShown    bool
+	navSeq       atomic.Uint64
 }
 
-// NewShell opens a start Folder through core and builds its detail view. The
-// table shows all fifteen Metadata Fields; blank values are rendered as empty
-// cells for Folders, Non-photo files and unreadable Photos.
+// NewShell opens a start Folder through core and builds its detail view with
+// breadcrumb, history and folder-tree navigation.
 func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*Shell, error) {
-	entries, err := explorer.ListFolder(ctx, folder)
+	entries, err := explorer.Open(ctx, folder)
 	if err != nil {
 		return nil, err
 	}
-	shell := &Shell{entries: entries}
-	shell.table = widget.NewTable(
-		func() (int, int) { return len(shell.entries), len(core.AllMetadataFields) },
-		func() fyne.CanvasObject { return widget.NewLabel("") },
-		func(id widget.TableCellID, object fyne.CanvasObject) {
-			shell.updateCell(id, object.(*widget.Label))
-		},
-	)
-	shell.table.ShowHeaderRow = true
-	shell.table.CreateHeader = func() fyne.CanvasObject {
-		label := widget.NewLabel("")
-		label.TextStyle.Bold = true
-		return label
+	shell := &Shell{
+		ctx:          ctx,
+		explorer:     explorer,
+		entries:      entries,
+		treeChildren: make(map[string][]widget.TreeNodeID),
+		treeNames:    make(map[string]string),
+		treeShown:    true,
 	}
-	shell.table.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
-		label := object.(*widget.Label)
-		if id.Row == -1 && id.Col >= 0 && id.Col < len(core.AllMetadataFields) {
-			label.SetText(string(core.AllMetadataFields[id.Col]))
-			return
-		}
-		label.SetText("")
-	}
-	shell.table.SetRowHeight(-1, 32)
-	for column := range core.AllMetadataFields {
-		width := float32(150)
-		if column == 0 {
-			width = 240
-		}
-		shell.table.SetColumnWidth(column, width)
-	}
+	shell.newTable()
+	shell.newNavigation()
+	shell.tree = shell.newTree()
+	shell.split = container.NewHSplit(shell.tree, shell.table)
+	shell.split.Offset = 0.22
+	shell.refreshNavigation()
 
-	// A label, never a modal dialog: metadata failures leave fields blank and
-	// the user can keep browsing.
+	// Metadata failures stay non-modal: a status label beside the detail view
+	// reports them while blank fields keep the list readable.
 	shell.status = widget.NewLabel(explorer.Status())
 	shell.status.Wrapping = fyne.TextWrapWord
 	return shell, nil
@@ -67,12 +71,178 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string) (*She
 
 // CanvasObject is the content to place in a Fyne window.
 func (s *Shell) CanvasObject() fyne.CanvasObject {
-	return container.NewBorder(nil, s.status, nil, nil, s.table)
+	return container.NewBorder(s.navBar, s.status, nil, nil, s.split)
 }
 
 // Entries returns the Entries currently shown in the detail view.
 func (s *Shell) Entries() []core.Entry {
 	return append([]core.Entry(nil), s.entries...)
+}
+
+func (s *Shell) newTable() {
+	s.table = widget.NewTable(
+		func() (int, int) { return len(s.entries), len(core.AllMetadataFields) },
+		func() fyne.CanvasObject { return widget.NewLabel("") },
+		func(id widget.TableCellID, object fyne.CanvasObject) {
+			s.updateCell(id, object.(*widget.Label))
+		},
+	)
+	s.table.ShowHeaderRow = true
+	s.table.CreateHeader = func() fyne.CanvasObject {
+		label := widget.NewLabel("")
+		label.TextStyle.Bold = true
+		return label
+	}
+	s.table.UpdateHeader = func(id widget.TableCellID, object fyne.CanvasObject) {
+		label := object.(*widget.Label)
+		if id.Row == -1 && id.Col >= 0 && id.Col < len(core.AllMetadataFields) {
+			label.SetText(string(core.AllMetadataFields[id.Col]))
+			return
+		}
+		label.SetText("")
+	}
+	s.table.SetRowHeight(-1, 32)
+	for column := range core.AllMetadataFields {
+		width := float32(150)
+		if column == 0 {
+			width = 240
+		}
+		s.table.SetColumnWidth(column, width)
+	}
+}
+
+func (s *Shell) newNavigation() {
+	s.backButton = widget.NewButton("Back", func() {
+		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Back(ctx) })
+	})
+	s.forwardButton = widget.NewButton("Forward", func() {
+		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Forward(ctx) })
+	})
+	s.upButton = widget.NewButton("Up", func() {
+		s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Up(ctx) })
+	})
+	s.treeButton = widget.NewButton("Hide tree", s.toggleTree)
+	s.navBar = container.NewHBox()
+}
+
+func (s *Shell) newTree() *widget.Tree {
+	tree := widget.NewTree(
+		func(id widget.TreeNodeID) []widget.TreeNodeID { return s.childFolderIDs(string(id)) },
+		func(id widget.TreeNodeID) bool {
+			if id == "" {
+				return true
+			}
+			return len(s.childFolderIDs(string(id))) > 0
+		},
+		func(bool) fyne.CanvasObject { return widget.NewLabel("") },
+		func(id widget.TreeNodeID, _ bool, object fyne.CanvasObject) {
+			label := object.(*widget.Label)
+			if id == "" {
+				label.SetText("")
+				return
+			}
+			label.SetText(s.folderName(string(id)))
+		},
+	)
+	tree.OnSelected = func(id widget.TreeNodeID) {
+		if id == "" {
+			return
+		}
+		s.navigateTo(string(id))
+	}
+	return tree
+}
+
+func (s *Shell) childFolderIDs(id string) []widget.TreeNodeID {
+	folder := id
+	if folder == "" {
+		folder = s.explorer.CurrentFolder()
+	}
+	if children, ok := s.treeChildren[folder]; ok {
+		return children
+	}
+	nodes, err := s.explorer.ChildFolders(s.ctx, folder)
+	if err != nil {
+		log.Printf("list folder tree children of %q: %v", folder, err)
+		s.treeChildren[folder] = nil
+		return nil
+	}
+	children := make([]widget.TreeNodeID, 0, len(nodes))
+	for _, node := range nodes {
+		children = append(children, widget.TreeNodeID(node.Path))
+		s.treeNames[node.Path] = node.Name
+	}
+	s.treeChildren[folder] = children
+	return children
+}
+
+func (s *Shell) folderName(folder string) string {
+	if name, ok := s.treeNames[folder]; ok {
+		return name
+	}
+	return path.Base(folder)
+}
+
+func (s *Shell) refreshNavigation() {
+	objects := []fyne.CanvasObject{s.backButton, s.forwardButton, s.upButton, widget.NewSeparator(), s.treeButton}
+	for _, crumb := range s.explorer.Breadcrumbs() {
+		target := crumb.Path
+		objects = append(objects, widget.NewButton(crumb.Name, func() { s.navigateTo(target) }))
+	}
+	s.navBar.Objects = objects
+	s.navBar.Refresh()
+	setState(s.backButton, s.explorer.CanBack())
+	setState(s.forwardButton, s.explorer.CanForward())
+	setState(s.upButton, s.explorer.CanUp())
+}
+
+func setState(button *widget.Button, enabled bool) {
+	if enabled {
+		button.Enable()
+	} else {
+		button.Disable()
+	}
+}
+
+func (s *Shell) toggleTree() {
+	s.treeShown = !s.treeShown
+	if s.treeShown {
+		s.split.Leading = s.tree
+		s.treeButton.SetText("Hide tree")
+	} else {
+		s.split.Leading = nil
+		s.treeButton.SetText("Show tree")
+	}
+	s.split.Refresh()
+}
+
+func (s *Shell) navigateTo(folder string) {
+	s.navigate(func(ctx context.Context) ([]core.Entry, error) { return s.explorer.Navigate(ctx, folder) })
+}
+
+func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
+	seq := s.navSeq.Add(1)
+	go func() {
+		entries, err := action(s.ctx)
+		fyne.Do(func() {
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					log.Printf("navigate: %v", err)
+				}
+				return
+			}
+			if seq != s.navSeq.Load() {
+				return
+			}
+			s.entries = entries
+			s.status.SetText(s.explorer.Status())
+			s.table.Refresh()
+			s.treeChildren = make(map[string][]widget.TreeNodeID)
+			s.treeNames = make(map[string]string)
+			s.tree.Refresh()
+			s.refreshNavigation()
+		})
+	}()
 }
 
 // Status returns the non-modal metadata status message.

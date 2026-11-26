@@ -1,9 +1,12 @@
 # Photo Explorer
 
-A Linux desktop explorer shell built with Go and Fyne. This first slice opens a
-start **Folder** and lists its **Folders** and **Files** as **Entries** in a
-detail view with **Name**, **Type** and **Size**. Navigation chrome,
-photo-specific **Metadata Fields** and previews arrive in later tickets.
+A Linux desktop explorer shell built with Go and Fyne. It opens a start
+**Folder** and lists its **Folders** and **Files** as **Entries** in a detail
+view with all fifteen **Metadata Fields**; Photo values are filled where
+available and blank elsewhere. A breadcrumb bar, Back/Forward/Up buttons and a
+collapsible folder tree navigate between **Folders**; navigating away cancels
+listing and metadata work for the previous **Folder**. Previews arrive in
+later tickets.
 
 ## Layout
 
@@ -11,6 +14,8 @@ photo-specific **Metadata Fields** and previews arrive in later tickets.
   operating-system filesystem calls.
 - `internal/adapters/localfs` — `FileSystem` port implementation using the
   local filesystem.
+- `internal/adapters/metadata` — `MetadataReader` port implementation: standard
+  EXIF first, injectable normalised fallback second.
 - `internal/adapters/config` — `Configuration` port implementation storing JSON
   under the XDG config location.
 - `internal/ui` — Fyne detail view; reads **Entries** only through core.
@@ -23,12 +28,14 @@ photo-specific **Metadata Fields** and previews arrive in later tickets.
 ```sh
 go test ./...                         # core, local adapter and XDG config tests
 go build ./...                        # builds the headless fallback everywhere
+go build -tags ci ./...               # headless compile for CI without GL/X11 headers
 go vet ./...
 ```
 
-A desktop build needs Fyne's native libraries (`libgl1-mesa-dev`,
-`libx11-dev`, `libxcursor-dev`, `libxi-dev`, `libxinerama-dev`,
-`libxrandr-dev`, `libxxf86vm-dev` on Debian/Ubuntu):
+A desktop build needs Fyne's native headers (`libgl1-mesa-dev`,
+`libegl1-mesa-dev`, `xorg-dev`, `libwayland-dev`, `libxkbcommon-dev` and
+`wayland-protocols` on Debian/Ubuntu; X11-only builds additionally need
+`-tags x11`):
 
 ```sh
 go build -tags fyne -o photo-explorer ./cmd/photo-explorer
@@ -70,20 +77,45 @@ on launch with `-folder`.
 
 - Core listing is driven through a fake `core.FileSystem`, asserting the visible
   **Entries** (order, Name, Type and human-readable Size).
+- Core metadata is driven through fake `core.MetadataReader` values, asserting
+  canonical fields, **Folder** classification, non-modal status, bounded and
+  cancellable workers, and the in-memory cache.
+- The metadata adapter is driven from a checked-in EXIF/RAW fixture corpus,
+  asserting canonical values, EXIF-first precedence, embedded-preview EXIF
+  being ignored, and graceful failures.
+- Core navigation is driven through the same fake, asserting breadcrumbs,
+  Back/Forward/Up history, folder-tree children, cancellation of a blocked
+  listing on navigation away, and discarding stale listings.
 - The local adapter is driven from the checked-in
   `internal/adapters/localfs/testdata/fixture` directory, including a Photo-like
   extension and a nested **Folder**.
 - The XDG adapter is tested with an isolated `XDG_CONFIG_HOME`.
 
 Fyne widget-level tests are intentionally out of scope; the headless smoke run
-covers shell construction.
+covers shell construction. Breadcrumb, tree and button gestures were also
+checked manually with the headless test driver.
 
 ## Notes for later tickets
 
 - `core.Explorer.ListFolder(ctx, folder)` returns `[]core.Entry` in the default
   order (Folders first, then case-insensitive Name).
+- `core.Explorer.Open/Navigate/Back/Forward/Up` list the selected **Folder**,
+  maintain history and cancel the previous Folder's listing. `Open` starts
+  without history; the others add a history entry. A superseded listing returns
+  `context.Canceled`.
+- `core.Explorer.Breadcrumbs()` returns `[]core.Breadcrumb{Name, Path}`;
+  `ChildFolders(ctx, folder)` returns `[]core.FolderNode{Name, Path}` for the
+  tree. `CanBack/CanForward/CanUp` drive the disabled button states.
 - `core.FileSystem` currently exposes `List`; add operations there rather than
   calling `os` from core or UI.
+- `core.NewExplorerWithMetadata(files, reader, workers)` wires
+  `core.MetadataReader`; `core.Entry.Metadata` holds all fifteen canonical
+  fields and `core.Entry.IsPhotoFolder` records classification.
+- `core.Metadata.FieldText(core.MetadataField)` renders a field for display;
+  Exposure Time is held in seconds and shown as a fraction.
+- `core.Explorer.Status()` is the non-modal metadata status message.
+- `metadata.New(metadata.WithRawFallback(reader))` supplies LibRaw-normalised
+  values; the default pure-Go TIFF subset is not a LibRaw decoder.
 - `core.Configuration.Load/Save` uses `core.Preferences{StartFolder}`.
 - Folder Size is the filesystem's stat size for now; background total-size
   calculation is a later ticket.

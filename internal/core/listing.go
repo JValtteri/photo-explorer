@@ -14,8 +14,14 @@ type Explorer struct {
 	files    FileSystem
 	metadata *MetadataLoader
 
-	mu     sync.RWMutex
-	status string
+	mu       sync.RWMutex
+	status   string
+	folder   string
+	entries  []Entry
+	back     []string
+	forward  []string
+	listStop context.CancelFunc
+	listGen  uint64
 }
 
 // NewExplorer creates an Explorer backed by a FileSystem adapter. Common

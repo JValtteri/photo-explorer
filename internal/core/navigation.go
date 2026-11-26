@@ -1,0 +1,233 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"path"
+	"sort"
+	"strings"
+)
+
+var (
+	// ErrNoBack means there is no previous Folder in the navigation history.
+	ErrNoBack = errors.New("no Folder to go back to")
+	// ErrNoForward means there is no later Folder in the navigation history.
+	ErrNoForward = errors.New("no Folder to go forward to")
+	// ErrNoParent means the current Folder is the top of its path.
+	ErrNoParent = errors.New("no parent Folder")
+)
+
+// Breadcrumb is one clickable segment of the current Folder's path.
+type Breadcrumb struct {
+	Name string
+	Path string
+}
+
+// FolderNode is one selectable Folder in the left folder tree.
+type FolderNode struct {
+	Name string
+	Path string
+}
+
+type listMode uint8
+
+const (
+	listOpen listMode = iota
+	listNavigate
+	listBack
+	listForward
+)
+
+// Open lists a Folder and makes it the current Folder without adding a history
+// entry. It is used for the Folder shown when the shell starts.
+func (e *Explorer) Open(ctx context.Context, folder string) ([]Entry, error) {
+	return e.runList(ctx, path.Clean(folder), listOpen)
+}
+
+// Navigate lists a Folder, adds the current Folder to the back history and
+// clears the forward history. It is used by breadcrumb clicks and tree
+// selections.
+func (e *Explorer) Navigate(ctx context.Context, folder string) ([]Entry, error) {
+	return e.runList(ctx, path.Clean(folder), listNavigate)
+}
+
+// Back lists the previous Folder in the navigation history.
+func (e *Explorer) Back(ctx context.Context) ([]Entry, error) {
+	e.mu.Lock()
+	if len(e.back) == 0 {
+		e.mu.Unlock()
+		return nil, ErrNoBack
+	}
+	folder := e.back[len(e.back)-1]
+	e.mu.Unlock()
+	return e.runList(ctx, folder, listBack)
+}
+
+// Forward lists the next Folder in the navigation history.
+func (e *Explorer) Forward(ctx context.Context) ([]Entry, error) {
+	e.mu.Lock()
+	if len(e.forward) == 0 {
+		e.mu.Unlock()
+		return nil, ErrNoForward
+	}
+	folder := e.forward[0]
+	e.mu.Unlock()
+	return e.runList(ctx, folder, listForward)
+}
+
+// Up lists the parent of the current Folder.
+func (e *Explorer) Up(ctx context.Context) ([]Entry, error) {
+	e.mu.Lock()
+	folder := e.folder
+	e.mu.Unlock()
+	if folder == "" || path.Dir(folder) == folder {
+		return nil, ErrNoParent
+	}
+	return e.runList(ctx, path.Dir(folder), listNavigate)
+}
+
+// CurrentFolder is the Folder whose Entries are shown in the detail view.
+func (e *Explorer) CurrentFolder() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.folder
+}
+
+// Entries returns the Entries currently shown in the detail view.
+func (e *Explorer) Entries() []Entry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]Entry(nil), e.entries...)
+}
+
+// Breadcrumbs returns the clickable segments of the current Folder path.
+func (e *Explorer) Breadcrumbs() []Breadcrumb {
+	e.mu.Lock()
+	folder := e.folder
+	e.mu.Unlock()
+	return breadcrumbs(folder)
+}
+
+// ChildFolders returns the direct child Folders of a Folder for the left
+// folder tree, in case-insensitive Name order. Files are omitted.
+func (e *Explorer) ChildFolders(ctx context.Context, folder string) ([]FolderNode, error) {
+	entries, err := e.ListFolder(ctx, folder)
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]FolderNode, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Kind == FolderKind {
+			nodes = append(nodes, FolderNode{Name: entry.Name, Path: entry.Path})
+		}
+	}
+	sort.Slice(nodes, func(i, j int) bool {
+		left, right := strings.ToLower(nodes[i].Name), strings.ToLower(nodes[j].Name)
+		if left != right {
+			return left < right
+		}
+		return nodes[i].Name < nodes[j].Name
+	})
+	return nodes, nil
+}
+
+// CanBack reports whether Back has a Folder to return to.
+func (e *Explorer) CanBack() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.back) > 0
+}
+
+// CanForward reports whether Forward has a Folder to go to.
+func (e *Explorer) CanForward() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.forward) > 0
+}
+
+// CanUp reports whether the current Folder has a parent other than itself.
+func (e *Explorer) CanUp() bool {
+	e.mu.Lock()
+	folder := e.folder
+	e.mu.Unlock()
+	if folder == "" {
+		return false
+	}
+	return path.Dir(folder) != folder
+}
+
+func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([]Entry, error) {
+	e.mu.Lock()
+	if e.listStop != nil {
+		e.listStop()
+	}
+	e.listGen++
+	gen := e.listGen
+	listCtx, cancel := context.WithCancel(ctx)
+	e.listStop = cancel
+	e.mu.Unlock()
+	defer cancel()
+
+	entries, err := e.ListFolder(listCtx, folder)
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.listGen != gen {
+		return nil, context.Canceled
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch mode {
+	case listOpen:
+		e.folder = folder
+		e.back = nil
+		e.forward = nil
+	case listNavigate:
+		if folder != e.folder {
+			e.back = append(e.back, e.folder)
+			e.forward = nil
+			e.folder = folder
+		}
+	case listBack:
+		if len(e.back) == 0 || e.back[len(e.back)-1] != folder {
+			return nil, context.Canceled
+		}
+		e.forward = append([]string{e.folder}, e.forward...)
+		e.back = e.back[:len(e.back)-1]
+		e.folder = folder
+	case listForward:
+		if len(e.forward) == 0 || e.forward[0] != folder {
+			return nil, context.Canceled
+		}
+		e.back = append(e.back, e.folder)
+		e.forward = e.forward[1:]
+		e.folder = folder
+	}
+	e.entries = append([]Entry(nil), entries...)
+	return e.entriesCopyLocked(), nil
+}
+
+func (e *Explorer) entriesCopyLocked() []Entry {
+	return append([]Entry(nil), e.entries...)
+}
+
+func breadcrumbs(folder string) []Breadcrumb {
+	if folder == "" {
+		return nil
+	}
+	cleaned := path.Clean(folder)
+	if !path.IsAbs(cleaned) {
+		return []Breadcrumb{{Name: cleaned, Path: cleaned}}
+	}
+	crumbs := []Breadcrumb{{Name: "/", Path: "/"}}
+	current := "/"
+	for _, part := range strings.Split(strings.Trim(cleaned, "/"), "/") {
+		if part == "" {
+			continue
+		}
+		current = path.Join(current, part)
+		crumbs = append(crumbs, Breadcrumb{Name: part, Path: current})
+	}
+	return crumbs
+}
