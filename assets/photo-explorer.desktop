@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Photo Explorer
+Comment=Browse local Folders with photo-aware details
+Exec=photo-explorer
+Icon=photo-explorer
+Terminal=false
+Categories=Utility;FileManager;
