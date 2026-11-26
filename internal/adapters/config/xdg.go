@@ -47,32 +47,26 @@ func (x *XDG) Load(ctx context.Context) (core.Preferences, error) {
 	if err != nil {
 		return core.Preferences{}, fmt.Errorf("find home Folder: %w", err)
 	}
-	prefs := core.Preferences{StartFolder: home}
+	defaults := core.DefaultPreferences(home)
 	path, err := x.Path()
 	if err != nil {
-		return prefs, err
+		return defaults, err
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return prefs, nil
+		return defaults, nil
 	}
 	if err != nil {
-		return prefs, fmt.Errorf("read preferences: %w", err)
+		return defaults, fmt.Errorf("read preferences: %w", err)
 	}
 	var stored core.Preferences
 	if err := json.Unmarshal(data, &stored); err != nil {
-		return prefs, fmt.Errorf("parse preferences: %w", err)
+		return defaults, fmt.Errorf("parse preferences: %w", err)
 	}
-	if stored.StartFolder != "" {
-		prefs.StartFolder = stored.StartFolder
-	}
-	// Preview state is optional in older files; nil fields mean defaults are
-	// applied by core.PreviewPanel.Load.
-	prefs.PreviewOpen = stored.PreviewOpen
-	prefs.PreviewWidth = stored.PreviewWidth
-	prefs.PreviewPhotoFields = stored.PreviewPhotoFields
-	prefs.PreviewRegularFields = stored.PreviewRegularFields
-	return prefs, nil
+	// Detail profiles and sort are normalized against defaults. Preview state
+	// is optional in older files; nil fields mean defaults are applied by
+	// core.PreviewPanel.Load.
+	return core.NormalizePreferences(stored, defaults), nil
 }
 
 // Save writes preferences under the XDG config location.

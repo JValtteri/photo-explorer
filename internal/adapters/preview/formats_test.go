@@ -3,12 +3,14 @@ package preview_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image/jpeg"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
+	"github.com/jvaltteri/photo-explorer/internal/adapters/preview/raw"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -99,4 +101,48 @@ func TestDevelopedPreviewIsUnavailableWithoutDeveloper(t *testing.T) {
 	if got.Data != nil {
 		t.Errorf("failed preview returned data: %d bytes", len(got.Data))
 	}
+}
+
+func TestPreviewAdapterWithLibRawDeveloperDevelopsRAWWithoutChangingOrdinaryPreviews(t *testing.T) {
+	adapter := preview.New(preview.WithDeveloper(raw.New()))
+	ctx := context.Background()
+
+	developed, err := adapter.Render(ctx, core.PreviewRequest{
+		File: metadataFixture("RAW_CANON_R6.CR3"), Mode: core.PreviewDeveloped,
+	})
+	if errors.Is(err, preview.ErrDevelopmentUnavailable) {
+		t.Skipf("LibRaw developer unavailable in this build: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("develop RAW Photo: %v", err)
+	}
+	image, err := jpeg.Decode(bytes.NewReader(developed.Data))
+	if err != nil {
+		t.Fatalf("decode developed preview: %v", err)
+	}
+	if width, height := image.Bounds().Dx(), image.Bounds().Dy(); width != 1703 || height != 1135 {
+		t.Errorf("developed dimensions: got %dx%d, want 1703x1135", width, height)
+	}
+
+	embedded, err := adapter.Render(ctx, core.PreviewRequest{File: localFixture("plain.jpg")})
+	if err != nil {
+		t.Fatalf("embedded JPEG preview changed: %v", err)
+	}
+	if !bytes.Equal(embedded.Data, readFixture(t, "plain.jpg")) {
+		t.Error("ordinary JPEG preview was transcoded")
+	}
+	if _, err := adapter.Render(ctx, core.PreviewRequest{
+		File: localFixture("plain.jpg"), Mode: core.PreviewDeveloped,
+	}); !errors.Is(err, raw.ErrNotRAW) {
+		t.Fatalf("developing an ordinary Photo: got %v, want %v", err, raw.ErrNotRAW)
+	}
+}
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "fixtures", name))
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", name, err)
+	}
+	return data
 }
