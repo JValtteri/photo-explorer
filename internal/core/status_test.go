@@ -203,16 +203,21 @@ func TestExplorerNavigationClearsSelectionBeforeSummarisingFolder(t *testing.T) 
 }
 
 func TestExplorerStatusShowsFolderCountAndBackgroundTotal(t *testing.T) {
-	files := &statusFileSystem{infos: map[string][]core.FileInfo{
-		"/photos": {
-			{Name: "holiday.jpg", Path: "/photos/holiday.jpg", Size: 2048},
-			{Name: "notes.txt", Path: "/photos/notes.txt", Size: 12},
-			{Name: "sub", Path: "/photos/sub", IsFolder: true},
+	files := &statusFileSystem{
+		infos: map[string][]core.FileInfo{
+			"/photos": {
+				{Name: "holiday.jpg", Path: "/photos/holiday.jpg", Size: 2048},
+				{Name: "notes.txt", Path: "/photos/notes.txt", Size: 12},
+				{Name: "sub", Path: "/photos/sub", IsFolder: true},
+			},
+			"/photos/sub": {
+				{Name: "Raw.CR2", Path: "/photos/sub/Raw.CR2", Size: 4096},
+			},
 		},
-		"/photos/sub": {
-			{Name: "Raw.CR2", Path: "/photos/sub/Raw.CR2", Size: 4096},
-		},
-	}}
+		blockFolder: "/photos/sub",
+		started:     make(chan string, 1),
+		release:     make(chan struct{}),
+	}
 	explorer := core.NewExplorer(files)
 	changes := make(chan core.StatusBar, 8)
 	stop := explorer.OnStatusChanged(func(status core.StatusBar) { changes <- status })
@@ -221,19 +226,22 @@ func TestExplorerStatusShowsFolderCountAndBackgroundTotal(t *testing.T) {
 	if _, err := explorer.Open(context.Background(), "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	// Hold the scan in progress so the "calculating…" snapshot is deterministic
+	// even when the race detector slows the test goroutine down.
+	select {
+	case <-files.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Folder size scan did not start")
+	}
 
 	status := explorer.StatusSummary()
 	if status.Kind != core.StatusFolder || status.Count != 3 {
 		t.Fatalf("initial status = %#v, want folder with 3 Entries", status)
 	}
-	// The background scan may finish before this snapshot is taken, so both
-	// calculating and ready are valid here. A slow sampling is not a failure.
-	if status.FolderSize != core.FolderSizeCalculating && status.FolderSize != core.FolderSizeReady {
-		t.Fatalf("initial status = %#v, want calculating or ready", status)
+	if status.FolderSize != core.FolderSizeCalculating || status.Text != "3 Entries, calculating…" {
+		t.Fatalf("initial status = %#v, want calculating…", status)
 	}
-	if status.FolderSize == core.FolderSizeCalculating && status.Text != "3 Entries, calculating…" {
-		t.Fatalf("calculating status = %#v, want calculating…", status)
-	}
+	close(files.release)
 
 	for {
 		select {
