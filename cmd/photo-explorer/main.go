@@ -27,11 +27,11 @@ func main() {
 	// widths, sort and preview panel state. Four background readers keep the
 	// UI responsive on large Folders.
 	configStore := config.NewXDG()
-	explorer, err := core.NewExplorerWithOptions(ctx, localfs.New(), core.ExplorerOptions{
-		Configuration:   configStore,
-		MetadataReader:  metadata.New(),
-		MetadataWorkers: 4,
-	})
+	explorer, err := core.NewExplorer(ctx, localfs.New(),
+		core.WithConfiguration(configStore),
+		core.WithMetadataReader(metadata.New()),
+		core.WithMetadataWorkers(4),
+	)
 	if err != nil {
 		log.Fatalf("configure explorer: %v", err)
 	}

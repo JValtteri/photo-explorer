@@ -1,7 +1,9 @@
 package localfs_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"path/filepath"
 	"testing"
 
@@ -50,8 +52,42 @@ func TestLocalFileSystemListsFixtureEntries(t *testing.T) {
 	}
 }
 
+func TestLocalFileSystemStatsAndOpensFixtureFiles(t *testing.T) {
+	fs := localfs.New()
+	ctx := context.Background()
+	location := filepath.Join("testdata", "fixture", "notes.txt")
+
+	info, err := fs.Stat(ctx, location)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if info.Path != location || info.Name != "notes.txt" || info.Size != 5 || info.IsFolder {
+		t.Errorf("Stat returned %+v, want notes.txt File of 5 bytes", info)
+	}
+	if info.Modified.IsZero() {
+		t.Error("Stat left Modified blank")
+	}
+
+	reader, err := fs.Open(ctx, location)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read opened File: %v", err)
+	}
+	if !bytes.Equal(data, []byte("hello")) {
+		t.Errorf("opened bytes: got %q, want %q", data, "hello")
+	}
+}
+
 func TestExplorerListsFixtureAsVisibleEntries(t *testing.T) {
-	entries, err := core.NewExplorer(localfs.New()).ListFolder(context.Background(), "testdata/fixture")
+	explorer, err := core.NewExplorer(context.Background(), localfs.New())
+	if err != nil {
+		t.Fatalf("NewExplorer: %v", err)
+	}
+	entries, err := explorer.ListFolder(context.Background(), "testdata/fixture")
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)
 	}

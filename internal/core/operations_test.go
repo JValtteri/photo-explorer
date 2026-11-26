@@ -3,174 +3,19 @@ package core_test
 import (
 	"context"
 	"errors"
-	"path"
 	"reflect"
-	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
-// operationsFileSystem is an in-memory FileSystem used to observe operation
-// behaviour at the core seam. It owns the only state core operations can
-// change, plus the trash availability reported for each Entry.
-type operationsFileSystem struct {
-	mu                 sync.Mutex
-	infos              map[string]core.FileInfo
-	trashOK            bool
-	trashed            []string
-	permanentlyDeleted []string
-}
-
-type fakeEntry struct {
-	name     string
-	isFolder bool
-	size     int64
-}
-
-func newOperationsFileSystem(folder string, specs ...fakeEntry) *operationsFileSystem {
-	fs := &operationsFileSystem{infos: make(map[string]core.FileInfo), trashOK: true}
-	for _, spec := range specs {
-		fs.add(folder, spec.name, spec.isFolder, spec.size)
-	}
-	return fs
-}
-
-func (f *operationsFileSystem) add(folder, name string, isFolder bool, size int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.addLocked(folder, name, isFolder, size)
-}
-
-func (f *operationsFileSystem) addLocked(folder, name string, isFolder bool, size int64) {
-	full := path.Join(folder, name)
-	f.infos[full] = core.FileInfo{Name: name, Path: full, IsFolder: isFolder, Size: size}
-}
-
-func (f *operationsFileSystem) List(_ context.Context, folder string) ([]core.FileInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	infos := make([]core.FileInfo, 0)
-	for _, info := range f.infos {
-		if path.Dir(info.Path) == path.Clean(folder) {
-			infos = append(infos, info)
-		}
-	}
-	return infos, nil
-}
-
-func (f *operationsFileSystem) subtree(p string) []string {
-	result := []string{p}
-	for key := range f.infos {
-		if key != p && strings.HasPrefix(key, p+"/") {
-			result = append(result, key)
-		}
-	}
-	sort.Strings(result)
-	return result
-}
-
-func (f *operationsFileSystem) renameTree(oldPath, newPath string) {
-	for _, key := range f.subtree(oldPath) {
-		info := f.infos[key]
-		delete(f.infos, key)
-		info.Path = newPath + strings.TrimPrefix(key, oldPath)
-		if key == oldPath {
-			info.Name = path.Base(newPath)
-		}
-		f.infos[info.Path] = info
-	}
-}
-
-func (f *operationsFileSystem) Mkdir(_ context.Context, folder, name string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.addLocked(folder, name, true, 0)
-	return nil
-}
-
-func (f *operationsFileSystem) Create(_ context.Context, folder, name string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.addLocked(folder, name, false, 0)
-	return nil
-}
-
-func (f *operationsFileSystem) Rename(_ context.Context, oldPath, newName string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.renameTree(oldPath, path.Join(path.Dir(oldPath), newName))
-	return nil
-}
-
-func (f *operationsFileSystem) Copy(_ context.Context, paths []string, destination string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, p := range paths {
-		for _, key := range f.subtree(p) {
-			target := path.Join(destination, path.Base(p)) + strings.TrimPrefix(key, p)
-			info := f.infos[key]
-			info.Path = target
-			if key == p {
-				info.Name = path.Base(target)
-			}
-			f.infos[target] = info
-		}
-	}
-	return nil
-}
-
-func (f *operationsFileSystem) Move(_ context.Context, paths []string, destination string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, p := range paths {
-		f.renameTree(p, path.Join(destination, path.Base(p)))
-	}
-	return nil
-}
-
-func (f *operationsFileSystem) TrashAvailable(_ context.Context, p string) (bool, error) {
-	return f.trashOK, nil
-}
-
-func (f *operationsFileSystem) Trash(_ context.Context, paths []string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.trashed = append(f.trashed, paths...)
-	for _, p := range paths {
-		for _, key := range f.subtree(p) {
-			delete(f.infos, key)
-		}
-	}
-	return nil
-}
-
-func (f *operationsFileSystem) Delete(_ context.Context, p string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.permanentlyDeleted = append(f.permanentlyDeleted, p)
-	for _, key := range f.subtree(p) {
-		delete(f.infos, key)
-	}
-	return nil
-}
-
-func entryNames(entries []core.Entry) []string {
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name)
-	}
-	return names
-}
-
 func TestExplorerDeletesSelectedEntriesToTrash(t *testing.T) {
-	files := newOperationsFileSystem("/photos",
-		fakeEntry{name: "notes.txt", size: 12},
-		fakeEntry{name: "roll", isFolder: true},
+	files := newTestFS("/photos",
+		testFSEntry{name: "notes.txt", size: 12},
+		testFSEntry{name: "roll", isFolder: true},
 	)
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -195,9 +40,9 @@ func TestExplorerDeletesSelectedEntriesToTrash(t *testing.T) {
 }
 
 func TestExplorerCanCancelPermanentDeleteWhenTrashIsUnavailable(t *testing.T) {
-	files := newOperationsFileSystem("/photos", fakeEntry{name: "notes.txt", size: 12})
+	files := newTestFS("/photos", testFSEntry{name: "notes.txt", size: 12})
 	files.trashOK = false
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -231,9 +76,9 @@ func TestExplorerCanCancelPermanentDeleteWhenTrashIsUnavailable(t *testing.T) {
 }
 
 func TestExplorerDeletesPermanentlyOnlyAfterWarningIsConfirmed(t *testing.T) {
-	files := newOperationsFileSystem("/photos", fakeEntry{name: "notes.txt", size: 12})
+	files := newTestFS("/photos", testFSEntry{name: "notes.txt", size: 12})
 	files.trashOK = false
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -260,9 +105,9 @@ func TestExplorerDeletesPermanentlyOnlyAfterWarningIsConfirmed(t *testing.T) {
 }
 
 func TestExplorerDoesNotDeleteWithoutConfirmationCallback(t *testing.T) {
-	files := newOperationsFileSystem("/photos", fakeEntry{name: "notes.txt", size: 12})
+	files := newTestFS("/photos", testFSEntry{name: "notes.txt", size: 12})
 	files.trashOK = false
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -277,14 +122,14 @@ func TestExplorerDoesNotDeleteWithoutConfirmationCallback(t *testing.T) {
 }
 
 func TestExplorerCopiesAndMovesSelectedEntriesIntoDestinationFolder(t *testing.T) {
-	files := newOperationsFileSystem("/photos",
-		fakeEntry{name: "notes.txt", size: 12},
-		fakeEntry{name: "extra.txt", size: 3},
-		fakeEntry{name: "roll", isFolder: true},
+	files := newTestFS("/photos",
+		testFSEntry{name: "notes.txt", size: 12},
+		testFSEntry{name: "extra.txt", size: 3},
+		testFSEntry{name: "roll", isFolder: true},
 	)
 	files.add("/photos/roll", "inside.jpg", false, 100)
 	files.add("/archive", "old.txt", false, 8)
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -328,22 +173,13 @@ func TestExplorerCopiesAndMovesSelectedEntriesIntoDestinationFolder(t *testing.T
 	}
 }
 
-func infoNames(infos []core.FileInfo) []string {
-	names := make([]string, 0, len(infos))
-	for _, info := range infos {
-		names = append(names, info.Name)
-	}
-	sort.Strings(names)
-	return names
-}
-
 func TestExplorerRenamesEntryAndRefreshesDetailList(t *testing.T) {
-	files := newOperationsFileSystem("/photos",
-		fakeEntry{name: "notes.txt", size: 12},
-		fakeEntry{name: "holiday", isFolder: true},
+	files := newTestFS("/photos",
+		testFSEntry{name: "notes.txt", size: 12},
+		testFSEntry{name: "holiday", isFolder: true},
 	)
 	files.add("/photos/holiday", "inside.jpg", false, 100)
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -381,8 +217,8 @@ func TestExplorerRenamesEntryAndRefreshesDetailList(t *testing.T) {
 }
 
 func TestExplorerCreatesFolderAndFileInCurrentFolderAndRefreshesDetailList(t *testing.T) {
-	files := newOperationsFileSystem("/photos", fakeEntry{name: "notes.txt", size: 12})
-	explorer := core.NewExplorer(files)
+	files := newTestFS("/photos", testFSEntry{name: "notes.txt", size: 12})
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)

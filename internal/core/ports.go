@@ -5,6 +5,7 @@ package core
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -14,6 +15,10 @@ import (
 type FileSystem interface {
 	// List returns the direct Entries of a Folder.
 	List(ctx context.Context, folder string) ([]FileInfo, error)
+	// Stat describes one Entry without reading its content.
+	Stat(ctx context.Context, p string) (FileInfo, error)
+	// Open opens one Entry for streaming reads. Callers close the reader.
+	Open(ctx context.Context, p string) (io.ReadCloser, error)
 	// Mkdir creates a child Folder inside a Folder.
 	Mkdir(ctx context.Context, folder, name string) error
 	// Create creates an empty child File inside a Folder.

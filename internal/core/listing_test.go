@@ -2,42 +2,11 @@ package core_test
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
-
-type fakeFileSystem struct {
-	infos []core.FileInfo
-	err   error
-}
-
-func (f fakeFileSystem) List(context.Context, string) ([]core.FileInfo, error) {
-	return append([]core.FileInfo(nil), f.infos...), f.err
-}
-
-func (f fakeFileSystem) Mkdir(context.Context, string, string) error {
-	return errors.New("unexpected Mkdir")
-}
-func (f fakeFileSystem) Create(context.Context, string, string) error {
-	return errors.New("unexpected Create")
-}
-func (f fakeFileSystem) Rename(context.Context, string, string) error {
-	return errors.New("unexpected Rename")
-}
-func (f fakeFileSystem) Copy(context.Context, []string, string) error {
-	return errors.New("unexpected Copy")
-}
-func (f fakeFileSystem) Move(context.Context, []string, string) error {
-	return errors.New("unexpected Move")
-}
-func (f fakeFileSystem) TrashAvailable(context.Context, string) (bool, error) {
-	return false, errors.New("unexpected TrashAvailable")
-}
-func (f fakeFileSystem) Trash(context.Context, []string) error { return errors.New("unexpected Trash") }
-func (f fakeFileSystem) Delete(context.Context, string) error  { return errors.New("unexpected Delete") }
 
 func commonEntry(name, path string, kind core.Kind, typeName string, size int64, sizeText string) core.Entry {
 	return core.Entry{
@@ -47,7 +16,7 @@ func commonEntry(name, path string, kind core.Kind, typeName string, size int64,
 }
 
 func TestExplorerListsStartFolderEntriesWithNameTypeAndSize(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "notes.txt", Path: "/start/notes.txt", Size: 12},
 		{Name: "holiday.jpg", Path: "/start/holiday.jpg", Size: 2048},
 		{Name: "Raw.CR2", Path: "/start/Raw.CR2", Size: 4096},
@@ -55,7 +24,7 @@ func TestExplorerListsStartFolderEntriesWithNameTypeAndSize(t *testing.T) {
 		{Name: "noext", Path: "/start/noext", Size: 7},
 	}}
 
-	got, err := core.NewExplorer(files).ListFolder(context.Background(), "/start")
+	got, err := mustExplorer(t, files).ListFolder(context.Background(), "/start")
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)
 	}

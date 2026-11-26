@@ -37,16 +37,16 @@ func names(entries []core.Entry) []string {
 }
 
 func TestExplorerFieldHeaderCyclesAscendingDescendingAndDefault(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "z.txt", Path: "/p/z.txt", Size: 30},
 		{Name: "a.txt", Path: "/p/a.txt", Size: 10},
 		{Name: "Folder", Path: "/p/Folder", IsFolder: true, Size: 40},
 		{Name: "m.txt", Path: "/p/m.txt", Size: 20},
 	}}
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{Configuration: config})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 
@@ -96,7 +96,7 @@ func equalStrings(got, want []string) bool {
 }
 
 func TestExplorerSortsCanonicalNumericValues(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "slow.jpg", Path: "/p/slow.jpg", Size: 10},
 		{Name: "fast.jpg", Path: "/p/fast.jpg", Size: 10},
 		{Name: "small.jpg", Path: "/p/small.jpg", Size: 10},
@@ -115,12 +115,9 @@ func TestExplorerSortsCanonicalNumericValues(t *testing.T) {
 		}
 	})
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 
@@ -142,7 +139,7 @@ func TestExplorerSortsCanonicalNumericValues(t *testing.T) {
 }
 
 func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "missing.jpg", Path: "/p/missing.jpg"},
 		{Name: "z.txt", Path: "/p/z.txt"},
 		{Name: "low.jpg", Path: "/p/low.jpg"},
@@ -160,12 +157,9 @@ func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
 		}
 	})
 	config := &fakeConfiguration{}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/p"); err != nil {
@@ -188,7 +182,7 @@ func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
 }
 
 func TestExplorerRestoresPersistedSortOnRestart(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "low.jpg", Path: "/p/low.jpg"},
 		{Name: "high.jpg", Path: "/p/high.jpg"},
 		{Name: "missing.jpg", Path: "/p/missing.jpg"},
@@ -207,12 +201,9 @@ func TestExplorerRestoresPersistedSortOnRestart(t *testing.T) {
 		StartFolder: "/p",
 		Sort:        core.SortState{Field: core.ISOField, Direction: core.SortAscending},
 	}}
-	explorer, err := core.NewExplorerWithOptions(context.Background(), files, core.ExplorerOptions{
-		Configuration:  config,
-		MetadataReader: reader,
-	})
+	explorer, err := core.NewExplorer(context.Background(), files, core.WithConfiguration(config), core.WithMetadataReader(reader))
 	if err != nil {
-		t.Fatalf("NewExplorerWithOptions: %v", err)
+		t.Fatalf("NewExplorer: %v", err)
 	}
 	entries, err := explorer.Open(context.Background(), "/p")
 	if err != nil {

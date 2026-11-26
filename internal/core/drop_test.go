@@ -10,11 +10,11 @@ import (
 )
 
 func TestDropOutsideAppIsRejectedWithoutChangingEntries(t *testing.T) {
-	files := newOperationsFileSystem("/photos",
-		fakeEntry{name: "notes.txt", size: 12},
-		fakeEntry{name: "roll", isFolder: true},
+	files := newTestFS("/photos",
+		testFSEntry{name: "notes.txt", size: 12},
+		testFSEntry{name: "roll", isFolder: true},
 	)
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -40,11 +40,11 @@ func TestDropOutsideAppIsRejectedWithoutChangingEntries(t *testing.T) {
 }
 
 func TestExternalDropOnFolderCopiesFilesIntoApp(t *testing.T) {
-	files := newOperationsFileSystem("/photos",
-		fakeEntry{name: "roll", isFolder: true},
+	files := newTestFS("/photos",
+		testFSEntry{name: "roll", isFolder: true},
 	)
 	files.add("/desktop", "new.jpg", false, 4096)
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -78,11 +78,11 @@ func TestExternalDropOnFolderCopiesFilesIntoApp(t *testing.T) {
 }
 
 func TestCtrlDropOnFolderCopiesEntryInsteadOfMovingIt(t *testing.T) {
-	files := newOperationsFileSystem("/photos",
-		fakeEntry{name: "notes.txt", size: 12},
-		fakeEntry{name: "roll", isFolder: true},
+	files := newTestFS("/photos",
+		testFSEntry{name: "notes.txt", size: 12},
+		testFSEntry{name: "roll", isFolder: true},
 	)
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -116,11 +116,11 @@ func TestCtrlDropOnFolderCopiesEntryInsteadOfMovingIt(t *testing.T) {
 }
 
 func TestDropOnFolderMovesEntryIntoThatFolder(t *testing.T) {
-	files := newOperationsFileSystem("/photos",
-		fakeEntry{name: "notes.txt", size: 12},
-		fakeEntry{name: "roll", isFolder: true},
+	files := newTestFS("/photos",
+		testFSEntry{name: "notes.txt", size: 12},
+		testFSEntry{name: "roll", isFolder: true},
 	)
-	explorer := core.NewExplorer(files)
+	explorer := mustExplorer(t, files)
 	ctx := context.Background()
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)

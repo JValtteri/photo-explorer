@@ -36,23 +36,9 @@ type Explorer struct {
 	listenerGen  uint64
 }
 
-// NewExplorer creates an Explorer backed by a FileSystem adapter. Common
-// Metadata Fields are filled from FileInfo; Photo metadata is left blank.
-func NewExplorer(files FileSystem, options ...ExplorerOption) *Explorer {
-	e := newExplorer(files, nil)
-	for _, option := range options {
-		option(e)
-	}
-	if e.clock == nil {
-		e.clock = systemClock{}
-	}
-	return e
-}
-
-func newExplorer(files FileSystem, metadata *MetadataLoader) *Explorer {
+func newExplorer(files FileSystem) *Explorer {
 	return &Explorer{
 		files:        files,
-		metadata:     metadata,
 		prefs:        DefaultPreferences(""),
 		grace:        5 * time.Second,
 		clock:        systemClock{},
@@ -60,12 +46,6 @@ func newExplorer(files FileSystem, metadata *MetadataLoader) *Explorer {
 		folderCounts: make(map[string]int),
 		listeners:    make(map[uint64]func(StatusBar)),
 	}
-}
-
-// NewExplorerWithMetadata creates an Explorer that also reads Photo Metadata
-// Fields through a bounded, cancellable MetadataLoader.
-func NewExplorerWithMetadata(files FileSystem, reader MetadataReader, workers int) *Explorer {
-	return newExplorer(files, NewMetadataLoader(reader, workers))
 }
 
 // ListFolder returns the Entries of a Folder in default order: Folders before

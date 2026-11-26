@@ -18,7 +18,7 @@ func (f metadataReaderFunc) Read(ctx context.Context, file core.FileInfo) (core.
 }
 
 func TestExplorerClassifiesPhotoFolderAndReportsUnreadablePhotoInStatus(t *testing.T) {
-	files := fakeFileSystem{infos: []core.FileInfo{
+	files := &testFS{flat: []core.FileInfo{
 		{Name: "good.jpg", Path: "/p/good.jpg", Size: 10},
 		{Name: "bad.jpg", Path: "/p/bad.jpg", Size: 10},
 		{Name: "notes.txt", Path: "/p/notes.txt", Size: 10},
@@ -30,7 +30,7 @@ func TestExplorerClassifiesPhotoFolderAndReportsUnreadablePhotoInStatus(t *testi
 		}
 		return core.Metadata{Camera: "Canon EOS R6"}, nil
 	})
-	explorer := core.NewExplorerWithMetadata(files, reader, 2)
+	explorer := mustExplorer(t, files, core.WithMetadataReader(reader), core.WithMetadataWorkers(2))
 	entries, err := explorer.ListFolder(context.Background(), "/p")
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)
@@ -57,9 +57,9 @@ func TestExplorerClassifiesPhotoFolderAndReportsUnreadablePhotoInStatus(t *testi
 		t.Errorf("Status: got %q, want a non-modal message about bad.jpg", got)
 	}
 
-	plain := core.NewExplorerWithMetadata(files, metadataReaderFunc(func(context.Context, core.FileInfo) (core.Metadata, error) {
+	plain := mustExplorer(t, files, core.WithMetadataReader(metadataReaderFunc(func(context.Context, core.FileInfo) (core.Metadata, error) {
 		return core.Metadata{}, errors.New("corrupt image")
-	}), 2)
+	})), core.WithMetadataWorkers(2))
 	entries, err = plain.ListFolder(context.Background(), "/p")
 	if err != nil {
 		t.Fatalf("ListFolder: %v", err)
