@@ -32,11 +32,16 @@ func TestBinaryStartsWithoutFyneError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	run := exec.CommandContext(ctx, bin, "-folder", folder)
+	// Fyne 2.6.3 cannot parse C.UTF-8 as a language tag, and CI runners commonly
+	// inherit it. Pin a valid tag so locale warnings cannot mask startup errors.
 	run.Env = append(os.Environ(),
 		"HOME="+tmp,
 		"XDG_CONFIG_HOME="+filepath.Join(tmp, "config"),
 		"XDG_CACHE_HOME="+filepath.Join(tmp, "cache"),
 		"XDG_DATA_HOME="+filepath.Join(tmp, "data"),
+		"LC_ALL=en_US.UTF-8",
+		"LC_MESSAGES=en_US.UTF-8",
+		"LANG=en_US.UTF-8",
 	)
 	output, err := run.CombinedOutput()
 	if err != nil {
