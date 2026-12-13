@@ -46,17 +46,18 @@ static_archive() {
   exit 1
 }
 
-# Write a libraw.pc that names LibRaw, lcms2 and libjpeg static archives. cgo
-# reads it through pkg-config, so go-libraw links them into the binary while
-# glibc, libstdc++ and libgomp stay dynamic (stable sonames on all distros).
+# Write a libraw_r.pc that names the thread-safe LibRaw, lcms2 and libjpeg
+# static archives. cgo reads it through pkg-config, so the in-repo binding
+# (internal/adapters/libraw) links them into the binary while glibc, libstdc++
+# and libgomp stay dynamic (stable sonames on all distros).
 write_static_libraw_pc() {
-  local dir="$1" lib known=" raw stdc++ jpeg lcms2 lcms2_fast_float lcms2_threaded m pthread gomp "
-  if ! pkg-config --exists libraw; then
-    echo "pkg-config cannot find libraw; install libraw-dev" >&2
+  local dir="$1" lib known=" raw_r stdc++ jpeg lcms2 lcms2_fast_float lcms2_threaded m pthread gomp "
+  if ! pkg-config --exists libraw_r; then
+    echo "pkg-config cannot find libraw_r; install libraw-dev" >&2
     exit 1
   fi
-  # Fail rather than silently drop a dependency a future libraw.pc adds.
-  for lib in $(pkg-config --static --libs-only-l libraw); do
+  # Fail rather than silently drop a dependency a future libraw_r.pc adds.
+  for lib in $(pkg-config --static --libs-only-l libraw_r); do
     lib="${lib#-l}"
     if [[ "$known" != *" $lib "* ]]; then
       echo "libraw needs unexpected library -l$lib; update scripts/package.sh" >&2
@@ -64,14 +65,14 @@ write_static_libraw_pc() {
     fi
   done
   local raw lcms2 jpeg
-  raw="$(static_archive raw libraw)"
+  raw="$(static_archive raw_r libraw_r)"
   lcms2="$(static_archive lcms2 lcms2)"
   jpeg="$(static_archive jpeg libjpeg)"
-  cat > "$dir/libraw.pc" <<EOF
-Name: libraw
-Description: LibRaw linked statically for photo-explorer packaging
-Version: $(pkg-config --modversion libraw)
-Cflags: $(pkg-config --cflags libraw)
+  cat > "$dir/libraw_r.pc" <<EOF
+Name: libraw_r
+Description: Thread-safe LibRaw linked statically for photo-explorer packaging
+Version: $(pkg-config --modversion libraw_r)
+Cflags: $(pkg-config --cflags libraw_r)
 Libs: $raw $lcms2 $jpeg -lstdc++ -fopenmp -pthread -lm
 EOF
 }
@@ -80,7 +81,7 @@ cd "$root"
 rm -rf "$stage" "$archive"
 mkdir -p "$stage/licenses"
 
-libraw_version="$(pkg-config --modversion libraw 2>/dev/null || echo unknown)"
+libraw_version="$(pkg-config --modversion libraw_r 2>/dev/null || echo unknown)"
 case "$libraw_link" in
   static)
     work="$(mktemp -d)"
@@ -89,7 +90,7 @@ case "$libraw_link" in
     write_static_libraw_pc "$work/pkgconfig"
     export PKG_CONFIG_PATH="$work/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
     # The Go build cache does not key cgo packages on pkg-config output: a
-    # shared cache would reuse a dynamic go-libraw build (for example from
+    # shared cache would reuse a dynamic LibRaw binding build (for example from
     # go test) here, and later builds would reuse this static one.
     export GOCACHE="$work/gocache"
     ;;

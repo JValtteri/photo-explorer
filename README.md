@@ -23,6 +23,8 @@ action backed by LibRaw.
   under the XDG config location.
 - `internal/adapters/preview` — `Previewer` port implementation: embedded JPEGs
   for ordinary and RAW **Photos**, with an injectable RAW developer.
+- `internal/adapters/libraw` — the app's own minimal cgo binding to LibRaw's C
+  API (open a buffer, unpack, output options, process, bitmap, metadata).
 - `internal/adapters/preview/raw` — on-demand LibRaw development with camera
   white balance, camera colour matrix, sRGB, camera orientation and half size.
 - `internal/ui` — Fyne detail view and preview panel; reads **Entries** only
@@ -41,10 +43,13 @@ go vet ./...
 ```
 
 Go 1.26 and cgo are required for RAW development. On Debian/Ubuntu install
-`libraw-dev` and `pkg-config` so the `github.com/strawberryworks/go-libraw`
-binding can find LibRaw 0.21+. Where only the runtime is installed, point
-`PKG_CONFIG_PATH` at a local `libraw.pc` naming a LibRaw header tree and the
-installed soname (for example `-l:libraw.so.23`). The `ci` build tag replaces
+`libraw-dev` and `pkg-config` so the in-repo binding (`internal/adapters/libraw`)
+can find LibRaw 0.21+ through `pkg-config libraw_r`. It links the thread-safe
+`libraw_r` because metadata workers and the developer call LibRaw from
+concurrent goroutines (one handle each). Where only the runtime is installed,
+point `PKG_CONFIG_PATH` at a local `libraw_r.pc` naming a LibRaw header tree
+(containing `libraw/libraw.h`) and the installed soname (for example
+`-l:libraw_r.so.23`). The `ci` build tag replaces
 the developer with a stub that reports `preview.ErrDevelopmentUnavailable`;
 embedded previews still work and no native LibRaw headers are needed.
 
@@ -90,8 +95,9 @@ LibRaw changes its soname between releases (`libraw.so.23` for 0.21, and so
 on), and libjpeg's soname differs between distributions, so packaging links
 LibRaw, lcms2 and libjpeg statically. It needs their static archives
 (`libraw-dev`, `liblcms2-dev` and `libjpeg-dev` on Debian/Ubuntu), writes a
-temporary `libraw.pc` naming them, builds with a private `GOCACHE` (Go's build
-cache does not track pkg-config output) and fails if the binary still needs a
+temporary `libraw_r.pc` naming `libraw_r.a`, `liblcms2.a` and `libjpeg.a`,
+builds with a private `GOCACHE` (Go's build cache does not track pkg-config
+output) and fails if the binary still needs a
 shared `libraw`, `liblcms2` or `libjpeg`. glibc, libstdc++, libgomp and the
 GL/X11 libraries stay dynamic. `PHOTO_EXPLORER_LIBRAW=dynamic` skips the static
 link for local packaging without the static archives; such an archive is not
@@ -109,7 +115,7 @@ requirement. Distributing a package therefore requires:
   machine's distribution, whose version `THIRD-PARTY-NOTICES.md` records, and
   the notice says where to obtain it;
 - shipping the lcms2 (MIT) and libjpeg-turbo (IJG/BSD/zlib, with the IJG
-  acknowledgement) notices, and the go-libraw MIT licence.
+  acknowledgement) notices.
 
 The texts live in `assets/licenses/` and `assets/THIRD-PARTY-NOTICES.md`;
 packaging appends the linked LibRaw version and distribution package versions.

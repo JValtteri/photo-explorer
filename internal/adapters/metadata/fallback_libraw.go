@@ -6,10 +6,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
-	libraw "github.com/strawberryworks/go-libraw/pkg/libraw"
-
+	"github.com/jvaltteri/photo-explorer/internal/adapters/libraw"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -52,19 +50,17 @@ func (f libRawFallback) Read(ctx context.Context, file core.FileInfo) (core.Meta
 	}
 
 	metadata := core.Metadata{
-		Camera:       normalizedCameraName(values.ID.NormalizedMake, values.ID.NormalizedModel, values.ID.Make, values.ID.Model),
-		Lens:         strings.TrimSpace(values.Lens.Lens),
-		FocalLength:  float64(values.Other.FocalLen),
-		ExposureTime: float64(values.Other.Shutter),
-		ISO:          int(values.Other.ISOSpeed),
-		Aperture:     float64(values.Other.Aperture),
+		Camera:       normalizedCameraName(values.NormalizedMake, values.NormalizedModel, values.Make, values.Model),
+		Lens:         values.Lens,
+		FocalLength:  values.FocalLength,
+		ExposureTime: values.Shutter,
+		ISO:          int(values.ISO),
+		Aperture:     values.Aperture,
+		DateTaken:    values.Timestamp,
 		Resolution: core.Resolution{
-			Width:  int(values.Sizes.Width),
-			Height: int(values.Sizes.Height),
+			Width:  values.Width,
+			Height: values.Height,
 		},
-	}
-	if values.Other.Timestamp > 0 {
-		metadata.DateTaken = time.Unix(values.Other.Timestamp, 0).UTC()
 	}
 	return metadata, nil
 }

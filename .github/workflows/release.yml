@@ -104,7 +104,7 @@ jobs:
 
           for file in THIRD-PARTY-NOTICES.md licenses/LibRaw-LICENSE.CDDL \
             licenses/LibRaw-LICENSE.LGPL licenses/lcms2-copyright \
-            licenses/libjpeg-turbo-copyright licenses/go-libraw-LICENSE.MIT; do
+            licenses/libjpeg-turbo-copyright; do
             test -s "$pkg/$file"
           done
 

@@ -5,7 +5,6 @@ go 1.26
 require (
 	fyne.io/fyne/v2 v2.6.3
 	github.com/evanoberholster/imagemeta v1.0.0
-	github.com/strawberryworks/go-libraw v0.3.0
 	golang.org/x/image v0.24.0
 	golang.org/x/sys v0.30.0
 )

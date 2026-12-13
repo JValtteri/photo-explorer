@@ -34,9 +34,3 @@ linked dynamically from the user's system and are not distributed here.
 - Licence: IJG licence, Modified (3-clause) BSD licence and zlib licence. See
   `licenses/libjpeg-turbo-copyright`.
 - This software is based in part on the work of the Independent JPEG Group.
-
-## go-libraw
-
-- Upstream module: `github.com/strawberryworks/go-libraw`
-- Copyright (c) 2026 strawberryworks.
-- Licence: MIT. See `licenses/go-libraw-LICENSE.MIT`.

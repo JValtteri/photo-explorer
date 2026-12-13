@@ -10,8 +10,7 @@ import (
 	"image/color"
 	"image/jpeg"
 
-	libraw "github.com/strawberryworks/go-libraw/pkg/libraw"
-
+	"github.com/jvaltteri/photo-explorer/internal/adapters/libraw"
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
@@ -30,20 +29,16 @@ func (d *Developer) develop(ctx context.Context, file core.FileInfo, options Opt
 	}
 	defer processor.Close()
 
-	// Never pass a zero OutputParams struct: its zero greybox/cropbox values
-	// are invalid to LibRaw. Round-trip the live defaults and change only the
-	// fields this adapter owns.
-	params, err := processor.OutputParams()
-	if err != nil {
-		return core.PreviewImage{}, fmt.Errorf("read LibRaw output params: %w", err)
-	}
-	params.UseCameraWB = boolInt(options.UseCameraWB)
-	params.UseCameraMatrix = boolInt(options.UseCameraMatrix)
-	params.OutputColor = int(options.OutputColor)
-	params.OutputBPS = 8
-	params.HalfSize = boolInt(options.HalfSize)
-	params.UserFlip = options.UserFlip
-	if err := processor.SetOutputParams(params); err != nil {
+	// The binding writes only these fields into the handle's own parameters;
+	// LibRaw's other defaults (valid crop and grey boxes among them) stay.
+	if err := processor.SetOutputParams(libraw.OutputParams{
+		UseCameraWB:     options.UseCameraWB,
+		UseCameraMatrix: options.UseCameraMatrix,
+		OutputColor:     int(options.OutputColor),
+		OutputBPS:       8,
+		HalfSize:        options.HalfSize,
+		UserFlip:        options.UserFlip,
+	}); err != nil {
 		return core.PreviewImage{}, fmt.Errorf("set LibRaw output params: %w", err)
 	}
 
@@ -67,9 +62,6 @@ func (d *Developer) develop(ctx context.Context, file core.FileInfo, options Opt
 	if err != nil {
 		return core.PreviewImage{}, fmt.Errorf("render RAW bitmap: %w", err)
 	}
-	if rendered.Type != libraw.LIBRAW_IMAGE_BITMAP {
-		return core.PreviewImage{}, fmt.Errorf("LibRaw returned image type %d, want a bitmap", rendered.Type)
-	}
 	if err := ctx.Err(); err != nil {
 		return core.PreviewImage{}, err
 	}
@@ -86,7 +78,7 @@ func (d *Developer) develop(ctx context.Context, file core.FileInfo, options Opt
 	return core.PreviewImage{Data: encoded.Bytes(), MIMEType: "image/jpeg"}, nil
 }
 
-func toImage(rendered *libraw.ProcessedImage) (image.Image, error) {
+func toImage(rendered libraw.Bitmap) (image.Image, error) {
 	if rendered.Width == 0 || rendered.Height == 0 {
 		return nil, fmt.Errorf("LibRaw returned an empty bitmap")
 	}
@@ -96,8 +88,8 @@ func toImage(rendered *libraw.ProcessedImage) (image.Image, error) {
 	if rendered.Colors != 3 && rendered.Colors != 4 {
 		return nil, fmt.Errorf("LibRaw returned %d colour components, want 3 or 4", rendered.Colors)
 	}
-	width, height := int(rendered.Width), int(rendered.Height)
-	stride := int(rendered.Colors) * width
+	width, height := rendered.Width, rendered.Height
+	stride := rendered.Colors * width
 	if len(rendered.Data) < stride*height {
 		return nil, fmt.Errorf("LibRaw bitmap is too short: %d bytes for %dx%d", len(rendered.Data), width, height)
 	}
@@ -105,7 +97,7 @@ func toImage(rendered *libraw.ProcessedImage) (image.Image, error) {
 	for y := 0; y < height; y++ {
 		source := rendered.Data[y*stride : (y+1)*stride]
 		for x := 0; x < width; x++ {
-			pixel := source[x*int(rendered.Colors):]
+			pixel := source[x*rendered.Colors:]
 			colour := color.RGBA{R: pixel[0], G: pixel[1], B: pixel[2], A: 255}
 			if rendered.Colors == 4 {
 				colour.A = pixel[3]
@@ -114,11 +106,4 @@ func toImage(rendered *libraw.ProcessedImage) (image.Image, error) {
 		}
 	}
 	return bitmap, nil
-}
-
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }
