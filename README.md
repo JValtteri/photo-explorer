@@ -121,6 +121,10 @@ on launch with `-folder`.
   WB/matrix/sRGB options, all nine RAW extensions, failing development and the
   focused **Photo**'s Develop action. The other eight RAW formats are routed
   to LibRaw but only CR3 decoding is verified by a checked-in fixture.
+- EXIF Orientation of previews is tested with tag-modified copies built at
+  test time (JPEG and TIFF-based RAW for values 1–8, the CR3 with a patched
+  CMT1 tag). The gitignored `test-data/*.CR2` camera files add a local check
+  and are skipped when missing.
 
 Fyne widget-level tests are intentionally out of scope; the headless smoke run
 covers shell construction. Breadcrumb, tree and button gestures were also

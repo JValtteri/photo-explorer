@@ -129,7 +129,10 @@ func (a *Adapter) Render(ctx context.Context, request core.PreviewRequest) (core
 }
 
 // embeddedJPEG returns the Photo's own JPEG for ordinary images, or the
-// largest decodable embedded JPEG for a camera RAW container.
+// largest decodable embedded JPEG for a camera RAW container, rotated upright
+// by the Photo's EXIF Orientation. Ordinary JPEGs use their own tag; RAW
+// previews use the RAW container's main Orientation. Developed previews never
+// pass through here: LibRaw already applies orientation (UserFlip -1).
 func embeddedJPEG(name string, data []byte) ([]byte, error) {
 	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 	switch ext {
@@ -141,13 +144,17 @@ func embeddedJPEG(name string, data []byte) ([]byte, error) {
 		if decoded.Bounds().Empty() {
 			return nil, fmt.Errorf("JPEG Photo %s has no pixels", name)
 		}
-		return data[:consumed], nil
+		return orientJPEG(data[:consumed], jpegOrientation(data))
 	case "png", "gif", "webp", "cr2", "cr3", "nef", "arw", "dng", "raf", "rw2", "orf", "pef":
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedPreview, name)
 	}
 	if core.IsRawName(name) {
-		return largestEmbeddedJPEG(data)
+		embedded, err := largestEmbeddedJPEG(data)
+		if err != nil {
+			return nil, err
+		}
+		return orientJPEG(embedded, rawOrientation(data))
 	}
 	decoded, err := decodeOrdinary(name, ext, data)
 	if err != nil {
