@@ -1,0 +1,10 @@
+# Shim for gotk4 v0.3.1: only core/gerror lists gobject-introspection-1.0 in
+# its pkg-config line, and it only needs glib headers. Use this instead of
+# installing libgirepository1.0-dev:
+#   PKG_CONFIG_PATH=$PWD/pkgconfig go build .
+Name: gobject-introspection-1.0 (shim)
+Description: shim - gotk4 core/gerror only needs glib headers
+Version: 1.84.0
+Requires: glib-2.0 gobject-2.0
+Cflags:
+Libs:

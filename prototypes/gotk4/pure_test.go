@@ -1,0 +1,74 @@
+package main
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestSplitLocation(t *testing.T) {
+	cases := []struct{ in, root, path string }{
+		{"/home/u/Pictures", "", "/home/u/Pictures"},
+		{"file:///home/u/My%20Photos", "", "/home/u/My Photos"},
+		{"sftp://nas.local/srv/photos/", "sftp://nas.local", "/srv/photos"},
+		{"sftp://me@nas.local:2222/a", "sftp://me@nas.local:2222", "/a"},
+		{"davs://cloud.example/remote.php/dav", "davs://cloud.example", "/remote.php/dav"},
+		{"smb://server", "smb://server", "/"},
+	}
+	for _, c := range cases {
+		root, p, err := splitLocation(c.in)
+		if err != nil || root != c.root || p != c.path {
+			t.Errorf("splitLocation(%q) = %q, %q, %v; want %q, %q", c.in, root, p, err, c.root, c.path)
+		}
+	}
+}
+
+func TestURIPathRoundTrip(t *testing.T) {
+	root := "sftp://me@nas.local"
+	for _, p := range []string{"/", "/srv/photos", "/a b/ä#?.jpg"} {
+		uri := joinURI(root, p)
+		got, ok := uriToPath(root, uri)
+		if !ok || got != p {
+			t.Errorf("round trip %q via %q = %q, %v", p, uri, got, ok)
+		}
+	}
+	if _, ok := uriToPath(root, "sftp://other/x"); ok {
+		t.Error("foreign URI mapped into root")
+	}
+	if _, ok := uriToPath(root, "sftp://me@nas.localhost/x"); ok {
+		t.Error("prefix-sharing host mapped into root")
+	}
+}
+
+func TestGnomeCopiedFiles(t *testing.T) {
+	uris := []string{"file:///a/b.jpg", "file:///a/c%20d.jpg"}
+	for _, cut := range []bool{false, true} {
+		data := formatGnomeCopiedFiles(cut, uris)
+		gotCut, got, err := parseGnomeCopiedFiles(data)
+		if err != nil || gotCut != cut || !reflect.DeepEqual(got, uris) {
+			t.Errorf("cut=%v: %q -> %v %v %v", cut, data, gotCut, got, err)
+		}
+	}
+	// Nautilus terminates with a newline; some apps add a NUL.
+	if cut, got, err := parseGnomeCopiedFiles("cut\nfile:///x\n\x00"); err != nil || !cut || len(got) != 1 {
+		t.Errorf("trailing data: %v %v %v", cut, got, err)
+	}
+	if _, _, err := parseGnomeCopiedFiles("file:///x"); err == nil {
+		t.Error("missing operation line accepted")
+	}
+}
+
+func TestURIList(t *testing.T) {
+	uris := []string{"file:///a", "sftp://h/b"}
+	if got := parseURIList("# comment\r\n" + formatURIList(uris) + "\r\n"); !reflect.DeepEqual(got, uris) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestModeString(t *testing.T) {
+	if got := modeString(0o755, true); got != "drwxr-xr-x" {
+		t.Errorf("got %q", got)
+	}
+	if got := modeString(0o640, false); got != "-rw-r-----" {
+		t.Errorf("got %q", got)
+	}
+}
