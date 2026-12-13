@@ -136,19 +136,6 @@ func tiffOrientation(tiff []byte) int {
 	return orientationNormal
 }
 
-// orientJPEG re-encodes a JPEG so its pixels display upright. Orientation 1
-// returns the original bytes untouched.
-func orientJPEG(data []byte, orientation int) ([]byte, error) {
-	if orientation <= orientationNormal || orientation > 8 {
-		return data, nil
-	}
-	decoded, _, err := decodeJPEG(data)
-	if err != nil {
-		return nil, err
-	}
-	return encodeJPEG(applyOrientation(decoded, orientation))
-}
-
 // applyOrientation mirrors and/or rotates src according to an EXIF
 // Orientation value so the result displays upright.
 func applyOrientation(src image.Image, orientation int) image.Image {

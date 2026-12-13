@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -66,17 +67,26 @@ func WithOptions(options Options) Option {
 	return func(d *Developer) { d.options = options }
 }
 
-// Developer renders a true RAW development into an encoded JPEG preview. Its
+// WithMaxEdge overrides preview.DefaultMaxEdge, the longest edge in pixels of
+// the encoded development. Smaller developments are never upscaled.
+func WithMaxEdge(pixels int) Option {
+	return func(d *Developer) { d.maxEdge = pixels }
+}
+
+// Developer renders a true RAW development into an encoded JPEG preview,
+// downscaled to maxEdge before encoding so the preview adapter caches it as
+// is. Its
 // develop method is supplied by a build-tagged LibRaw or fallback adapter, and
 // every file read goes through the injected FileSystem port.
 type Developer struct {
 	files   core.FileSystem
 	options Options
+	maxEdge int
 }
 
 // New creates a Developer with the default camera/sRGB/half-size options.
 func New(files core.FileSystem, options ...Option) *Developer {
-	developer := &Developer{files: files, options: DefaultOptions()}
+	developer := &Developer{files: files, options: DefaultOptions(), maxEdge: preview.DefaultMaxEdge}
 	for _, option := range options {
 		option(developer)
 	}

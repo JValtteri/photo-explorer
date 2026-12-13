@@ -12,6 +12,7 @@ import (
 
 	libraw "github.com/strawberryworks/go-libraw/pkg/libraw"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -77,8 +78,9 @@ func (d *Developer) develop(ctx context.Context, file core.FileInfo, options Opt
 	if err != nil {
 		return core.PreviewImage{}, err
 	}
+	scaled := preview.Downscale(bitmap, d.maxEdge)
 	var encoded bytes.Buffer
-	if err := jpeg.Encode(&encoded, bitmap, &jpeg.Options{Quality: jpegQuality}); err != nil {
+	if err := jpeg.Encode(&encoded, scaled, &jpeg.Options{Quality: jpegQuality}); err != nil {
 		return core.PreviewImage{}, fmt.Errorf("encode developed JPEG: %w", err)
 	}
 	return core.PreviewImage{Data: encoded.Bytes(), MIMEType: "image/jpeg"}, nil

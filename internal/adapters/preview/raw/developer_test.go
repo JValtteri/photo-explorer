@@ -222,3 +222,15 @@ func TestDevelopActionReplacesEmbeddedPreviewAndPreservesItOnFailure(t *testing.
 		t.Error("failed development did not report a status message")
 	}
 }
+
+func TestDevelopRAWDownscalesToMaxEdgeBeforeEncoding(t *testing.T) {
+	got := develop(t, raw.New(localfs.New(), raw.WithMaxEdge(800)), fixture(t, ""))
+	config, err := jpeg.DecodeConfig(bytes.NewReader(got.Data))
+	if err != nil {
+		t.Fatalf("decode developed JPEG: %v", err)
+	}
+	// The half-size 1703x1135 development scaled to an 800 px long edge.
+	if config.Width != 800 || config.Height != 533 {
+		t.Errorf("developed dimensions: got %dx%d, want 800x533", config.Width, config.Height)
+	}
+}
