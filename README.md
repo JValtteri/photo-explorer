@@ -48,8 +48,8 @@ installed soname (for example `-l:libraw.so.23`). The `ci` build tag replaces
 the developer with a stub that reports `preview.ErrDevelopmentUnavailable`;
 embedded previews still work and no native LibRaw headers are needed.
 
-LibRaw is dynamically linked under CDDL-1.0 or LGPL-2.1-or-later; include the
-appropriate third-party notices in distributed packages.
+Development builds (`go build`, `go test`) link the system LibRaw dynamically.
+Release packages link it statically; see Packaging.
 
 A desktop build needs Fyne's native headers (`libgl1-mesa-dev`,
 `libegl1-mesa-dev`, `xorg-dev`, `libwayland-dev`, `libxkbcommon-dev` and
@@ -81,15 +81,45 @@ PHOTO_EXPLORER_BUILD=headless ./scripts/package.sh [version]  # local smoke only
 
 Packaging builds with `-tags fyne` and fails clearly when the native GL/X11
 libraries are missing; it never silently substitutes a headless binary. The
-archive contains the binary, `photo-explorer.desktop` and `icon.png`. The
-`headless` override is only for local smoke runs: its binary has no desktop
-window and must not be distributed as the application.
+archive contains the binary, `photo-explorer.desktop`, `icon.png`,
+`THIRD-PARTY-NOTICES.md` and a `licenses/` folder. The `headless` override is
+only for local smoke runs: its binary has no desktop window and must not be
+distributed as the application.
+
+LibRaw changes its soname between releases (`libraw.so.23` for 0.21, and so
+on), and libjpeg's soname differs between distributions, so packaging links
+LibRaw, lcms2 and libjpeg statically. It needs their static archives
+(`libraw-dev`, `liblcms2-dev` and `libjpeg-dev` on Debian/Ubuntu), writes a
+temporary `libraw.pc` naming them, builds with a private `GOCACHE` (Go's build
+cache does not track pkg-config output) and fails if the binary still needs a
+shared `libraw`, `liblcms2` or `libjpeg`. glibc, libstdc++, libgomp and the
+GL/X11 libraries stay dynamic. `PHOTO_EXPLORER_LIBRAW=dynamic` skips the static
+link for local packaging without the static archives; such an archive is not
+portable.
+
+### Licence obligations
+
+LibRaw is dual-licensed CDDL-1.0 or LGPL-2.1-or-later. Release packages use
+the CDDL-1.0 arm, which allows static linking without LGPL's relinking
+requirement. Distributing a package therefore requires:
+
+- shipping the LibRaw licence texts and notice (`licenses/LibRaw-LICENSE.CDDL`,
+  `licenses/LibRaw-LICENSE.LGPL`, `THIRD-PARTY-NOTICES.md`);
+- making LibRaw's source available: it is used unmodified from the build
+  machine's distribution, whose version `THIRD-PARTY-NOTICES.md` records, and
+  the notice says where to obtain it;
+- shipping the lcms2 (MIT) and libjpeg-turbo (IJG/BSD/zlib, with the IJG
+  acknowledgement) notices, and the go-libraw MIT licence.
+
+The texts live in `assets/licenses/` and `assets/THIRD-PARTY-NOTICES.md`;
+packaging appends the linked LibRaw version and distribution package versions.
 
 ## Releases
 
 Every push to `main` runs `.github/workflows/release.yml`. It verifies the tree,
 computes the next `v0.X` tag from existing `v0.*` tags, builds the desktop
-package and publishes it as a GitHub pre-release with the tar.gz attached.
+package, checks with `readelf`/`ldd` that it needs no shared LibRaw, lcms2 or
+libjpeg and that the licence files are present, and publishes it as a GitHub pre-release with the tar.gz attached.
 Pushes to other branches do not publish releases; re-running the workflow for an
 already released commit is a no-op.
 

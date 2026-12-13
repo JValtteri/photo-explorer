@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build a tar.gz package containing the binary, a .desktop entry and an icon.
+# Build a tar.gz package containing the binary, a .desktop entry, an icon and
+# third-party notices. LibRaw and its codec dependencies are linked statically
+# by default so the binary does not depend on the build machine's LibRaw soname.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -8,6 +10,7 @@ dist="$root/dist"
 stage="$dist/photo-explorer-$version"
 archive="$dist/photo-explorer-$version.tar.gz"
 mode="${PHOTO_EXPLORER_BUILD:-desktop}"
+libraw_link="${PHOTO_EXPLORER_LIBRAW:-static}"
 
 case "$mode" in
   desktop)
@@ -24,16 +27,109 @@ case "$mode" in
     ;;
 esac
 
+# static_archive NAME PKG: absolute path of libNAME.a, looked up in the libdir
+# pkg-config reports for PKG, then in the C compiler's search path.
+static_archive() {
+  local name="$1" pkg="$2" dir candidate
+  dir="$(pkg-config --variable=libdir "$pkg" 2>/dev/null || true)"
+  candidate="$dir/lib$name.a"
+  if [[ -n "$dir" && -f "$candidate" ]]; then
+    echo "$candidate"
+    return
+  fi
+  candidate="$("${CC:-cc}" -print-file-name="lib$name.a")"
+  if [[ "$candidate" == /* && -f "$candidate" ]]; then
+    echo "$candidate"
+    return
+  fi
+  echo "static archive lib$name.a not found (install the $pkg development package)" >&2
+  exit 1
+}
+
+# Write a libraw.pc that names LibRaw, lcms2 and libjpeg static archives. cgo
+# reads it through pkg-config, so go-libraw links them into the binary while
+# glibc, libstdc++ and libgomp stay dynamic (stable sonames on all distros).
+write_static_libraw_pc() {
+  local dir="$1" lib known=" raw stdc++ jpeg lcms2 lcms2_fast_float lcms2_threaded m pthread gomp "
+  if ! pkg-config --exists libraw; then
+    echo "pkg-config cannot find libraw; install libraw-dev" >&2
+    exit 1
+  fi
+  # Fail rather than silently drop a dependency a future libraw.pc adds.
+  for lib in $(pkg-config --static --libs-only-l libraw); do
+    lib="${lib#-l}"
+    if [[ "$known" != *" $lib "* ]]; then
+      echo "libraw needs unexpected library -l$lib; update scripts/package.sh" >&2
+      exit 1
+    fi
+  done
+  local raw lcms2 jpeg
+  raw="$(static_archive raw libraw)"
+  lcms2="$(static_archive lcms2 lcms2)"
+  jpeg="$(static_archive jpeg libjpeg)"
+  cat > "$dir/libraw.pc" <<EOF
+Name: libraw
+Description: LibRaw linked statically for photo-explorer packaging
+Version: $(pkg-config --modversion libraw)
+Cflags: $(pkg-config --cflags libraw)
+Libs: $raw $lcms2 $jpeg -lstdc++ -fopenmp -pthread -lm
+EOF
+}
+
 cd "$root"
 rm -rf "$stage" "$archive"
-mkdir -p "$stage"
+mkdir -p "$stage/licenses"
 
-if [[ -n "$tags" ]]; then
-  go build -tags "$tags" -o "$stage/photo-explorer" ./cmd/photo-explorer
-else
-  go build -o "$stage/photo-explorer" ./cmd/photo-explorer
+libraw_version="$(pkg-config --modversion libraw 2>/dev/null || echo unknown)"
+case "$libraw_link" in
+  static)
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    mkdir "$work/pkgconfig"
+    write_static_libraw_pc "$work/pkgconfig"
+    export PKG_CONFIG_PATH="$work/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    # The Go build cache does not key cgo packages on pkg-config output: a
+    # shared cache would reuse a dynamic go-libraw build (for example from
+    # go test) here, and later builds would reuse this static one.
+    export GOCACHE="$work/gocache"
+    ;;
+  dynamic)
+    # Local builds against an installed LibRaw only; not portable.
+    ;;
+  *)
+    echo "PHOTO_EXPLORER_LIBRAW must be static or dynamic" >&2
+    exit 2
+    ;;
+esac
+
+go build ${tags:+-tags "$tags"} -o "$stage/photo-explorer" ./cmd/photo-explorer
+
+if [[ "$libraw_link" == static ]]; then
+  needed="$(readelf -d "$stage/photo-explorer" | awk '/\(NEEDED\)/ { print $NF }')"
+  if grep -Eq 'libraw|liblcms2|libjpeg' <<<"$needed"; then
+    echo "binary still needs a shared LibRaw, lcms2 or libjpeg:" >&2
+    echo "$needed" >&2
+    exit 1
+  fi
 fi
 
 cp README.md assets/photo-explorer.desktop assets/icon.png "$stage/"
+cp assets/licenses/* "$stage/licenses/"
+{
+  cat assets/THIRD-PARTY-NOTICES.md
+  echo
+  echo "## Build information"
+  echo
+  echo "- LibRaw linking: $libraw_link"
+  echo "- LibRaw version (pkg-config): $libraw_version"
+  if command -v dpkg-query >/dev/null 2>&1; then
+    for pkg in libraw-dev liblcms2-dev libjpeg-turbo8-dev libjpeg62-turbo-dev; do
+      if pkg_version="$(dpkg-query -W -f '${Version}' "$pkg" 2>/dev/null)" && [[ -n "$pkg_version" ]]; then
+        echo "- Distribution package $pkg: $pkg_version"
+      fi
+    done
+  fi
+} > "$stage/THIRD-PARTY-NOTICES.md"
+
 tar -czf "$archive" -C "$dist" "photo-explorer-$version"
 echo "$archive"
