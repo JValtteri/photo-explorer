@@ -10,6 +10,6 @@ Today `FileSystem.Open` returns an `io.ReadCloser`, so `preview.readPhoto` reads
 
 - [ ] The `FileSystem` port offers random access to an Entry's content (for example an `OpenRandom` returning `io.ReaderAt` + size + `Close`, or `Open` returning a type that also implements `io.ReaderAt`). The shape works for local files, SFTP, and WebDAV with HTTP Range requests.
 - [ ] The local adapter implements it with `*os.File`; the in-memory fake in core tests implements it too.
-- [ ] The metadata adapter reads the EXIF/TIFF/ISOBMFF structures by offset rather than reading a fixed prefix; CR3 `moov` parsing keeps working.
-- [ ] The existing adapter fixture tests still pass, and a test proves a large File is not read in full to extract metadata (for example a fake that counts bytes read).
+- [ ] The preview adapter (`readPhoto`) and the RAW developer read through the new random-access API where it helps; reading metadata by offset moves to ticket 18 (imagemeta), so `tiff.go` is not rewritten here.
+- [ ] The existing adapter fixture tests still pass, and the core in-memory fake can count bytes read so tickets 12 and 18 can prove partial reads.
 - [ ] `ports.go` documents which reads a network adapter must support efficiently.

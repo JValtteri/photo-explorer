@@ -2,7 +2,7 @@
 
 **What to build:** Replace the hand-written parser in `internal/adapters/metadata/tiff.go` with `github.com/evanoberholster/imagemeta`, reading Photos by offset through the FileSystem port.
 
-**Blocked by:** None. Do it together with 11, or right after it: imagemeta reads by offset through `io.NewSectionReader` over the port's `io.ReaderAt`, which satisfies 11's "read by offset, not a fixed prefix" criterion for metadata.
+**Blocked by:** 11: Random-access reads through the FileSystem port. Reason: imagemeta reads by offset through `io.NewSectionReader` over the port's `io.ReaderAt`, and this ticket takes over reading metadata by offset (moved from 11).
 
 **Status:** ready-for-agent
 
