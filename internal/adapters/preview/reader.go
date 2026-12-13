@@ -1,7 +1,7 @@
 // Package preview implements the core.Previewer port. By default it returns a
 // camera-embedded JPEG: the stored JPEG of an ordinary Photo, or the largest
-// valid embedded JPEG found in a camera RAW Photo. RAW development is an
-// explicit mode supplied by an optional developer adapter.
+// embedded JPEG located from a camera RAW Photo's own structure. RAW
+// development is an explicit mode supplied by an optional developer adapter.
 package preview
 
 import (
@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	// maxPreviewBytes bounds how much of a Photo is examined. Embedded JPEGs
-	// and ordinary images live at the start of the supported formats.
+	// maxPreviewBytes bounds how much of an ordinary Photo is read, and the
+	// size of one embedded JPEG taken from a RAW Photo.
 	maxPreviewBytes   = 64 << 20
 	maxJPEGCandidates = 16
 	jpegQuality       = 85
@@ -142,11 +142,15 @@ func (a *Adapter) Render(ctx context.Context, request core.PreviewRequest) (core
 			}
 		}
 	} else {
-		data, err := readPhoto(ctx, a.files, request.File.Path)
-		if err != nil {
-			return core.PreviewImage{}, err
+		var encoded []byte
+		if core.IsRawName(request.File.Name) {
+			encoded, err = renderRAW(ctx, a.files, request.File.Path, a.maxEdge)
+		} else {
+			var data []byte
+			if data, err = readPhoto(ctx, a.files, request.File.Path); err == nil {
+				encoded, err = embeddedJPEG(request.File.Name, data, a.maxEdge)
+			}
 		}
-		encoded, err := embeddedJPEG(request.File.Name, data, a.maxEdge)
 		if err != nil {
 			return core.PreviewImage{}, err
 		}
@@ -156,13 +160,12 @@ func (a *Adapter) Render(ctx context.Context, request core.PreviewRequest) (core
 	return cloneImage(image), nil
 }
 
-// embeddedJPEG returns the Photo's own JPEG for ordinary images, or the
-// largest decodable embedded JPEG for a camera RAW container, rotated upright
-// by the Photo's EXIF Orientation and downscaled to maxEdge. Ordinary JPEGs use
-// their own tag; RAW previews use the RAW container's main Orientation.
-// Developed previews never pass through here: LibRaw already applies
-// orientation (UserFlip -1). Each Photo is decoded once and encoded at most
-// once; a JPEG that is upright and small enough keeps its original bytes.
+// embeddedJPEG returns an ordinary Photo as a JPEG: a stored JPEG rotated
+// upright by its own EXIF Orientation, or a decoded PNG, GIF or WebP, each
+// downscaled to maxEdge. RAW Photos go through renderRAW instead. Developed
+// previews never pass through here: LibRaw already applies orientation
+// (UserFlip -1). Each Photo is decoded once and encoded at most once; a JPEG
+// that is upright and small enough keeps its original bytes.
 func embeddedJPEG(name string, data []byte, maxEdge int) ([]byte, error) {
 	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 	switch ext {
@@ -175,55 +178,15 @@ func embeddedJPEG(name string, data []byte, maxEdge int) ([]byte, error) {
 			return nil, fmt.Errorf("JPEG Photo %s has no pixels", name)
 		}
 		return finishPreview(data[:consumed], decoded, jpegOrientation(data), maxEdge)
-	case "png", "gif", "webp", "cr2", "cr3", "nef", "arw", "dng", "raf", "rw2", "orf", "pef":
+	case "png", "gif", "webp":
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedPreview, name)
-	}
-	if core.IsRawName(name) {
-		embedded, decoded, err := largestEmbeddedJPEG(data)
-		if err != nil {
-			return nil, err
-		}
-		return finishPreview(embedded, decoded, rawOrientation(data), maxEdge)
 	}
 	decoded, err := decodeOrdinary(name, ext, data)
 	if err != nil {
 		return nil, err
 	}
 	return finishPreview(nil, decoded, orientationNormal, maxEdge)
-}
-
-// largestEmbeddedJPEG scans a RAW container for JPEG SOI markers and keeps the
-// largest marker that decodes as a JPEG, returning its bytes and decoded
-// image. The scan avoids any RAW decoder in
-// this adapter; ticket 08 adds true RAW development separately.
-func largestEmbeddedJPEG(data []byte) ([]byte, image.Image, error) {
-	marker := []byte{0xff, 0xd8, 0xff}
-	var (
-		best        []byte
-		bestDecoded image.Image
-	)
-	offset := 0
-	for attempts := 0; attempts < maxJPEGCandidates; attempts++ {
-		index := bytes.Index(data[offset:], marker)
-		if index < 0 {
-			break
-		}
-		start := offset + index
-		offset = start + len(marker)
-		decoded, consumed, err := decodeJPEG(data[start:])
-		if err != nil || decoded.Bounds().Empty() || consumed <= len(marker) {
-			continue
-		}
-		if consumed > len(best) {
-			best = data[start : start+consumed]
-			bestDecoded = decoded
-		}
-	}
-	if best == nil {
-		return nil, nil, fmt.Errorf("%w: no embedded JPEG in RAW Photo", ErrUnsupportedPreview)
-	}
-	return best, bestDecoded, nil
 }
 
 func decodeJPEG(data []byte) (image.Image, int, error) {

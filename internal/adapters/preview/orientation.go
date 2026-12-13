@@ -51,48 +51,6 @@ func jpegOrientation(data []byte) int {
 	return orientationNormal
 }
 
-// rawOrientation reads the Orientation recorded in a RAW Photo's main
-// metadata. The embedded preview JPEG's own EXIF is deliberately ignored:
-// cameras rarely keep it in step with the RAW.
-func rawOrientation(data []byte) int {
-	switch {
-	case isTIFF(data):
-		// CR2, NEF, ARW, DNG, PEF, ORF (IIRO) and RW2 (IIU) keep the main
-		// Orientation in IFD0.
-		return tiffOrientation(data)
-	case len(data) >= 12 && string(data[4:8]) == "ftyp":
-		return isobmffOrientation(data)
-	case len(data) >= 92 && bytes.HasPrefix(data, []byte("FUJIFILMCCD-RAW")):
-		// RAF keeps its main EXIF in the JPEG it stores at a header offset.
-		offset := int(binary.BigEndian.Uint32(data[84:88]))
-		length := int(binary.BigEndian.Uint32(data[88:92]))
-		if offset <= 0 || length <= 0 || offset+length > len(data) {
-			return orientationNormal
-		}
-		return jpegOrientation(data[offset : offset+length])
-	}
-	return orientationNormal
-}
-
-// isobmffOrientation reads IFD0 from the CMT1 box of a CR3. The box lives in
-// moov; the scan stops at mdat so preview JPEGs are never consulted.
-func isobmffOrientation(data []byte) int {
-	limit := len(data)
-	if mdat := bytes.Index(data, []byte("mdat")); mdat >= 0 {
-		limit = mdat
-	}
-	index := bytes.Index(data[:limit], []byte("CMT1"))
-	if index < 4 {
-		return orientationNormal
-	}
-	size := int(binary.BigEndian.Uint32(data[index-4 : index]))
-	end := index - 4 + size
-	if size < 8 || end > len(data) {
-		return orientationNormal
-	}
-	return tiffOrientation(data[index+4 : end])
-}
-
 func isTIFF(data []byte) bool {
 	return len(data) >= 8 && (string(data[:2]) == "II" || string(data[:2]) == "MM")
 }
