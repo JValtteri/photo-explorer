@@ -8,6 +8,9 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
+// maxMetadataBytes bounds how much of a RAW Photo the LibRaw fallback reads.
+const maxMetadataBytes = 8 << 20
+
 // readFilePrefix reads at most limit bytes through the FileSystem port. The
 // metadata adapter never opens a browsed file directly; the local adapter owns
 // all operating-system access.

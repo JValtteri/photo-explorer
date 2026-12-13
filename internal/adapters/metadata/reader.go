@@ -1,5 +1,5 @@
 // Package metadata implements the core.MetadataReader port with a pure-Go
-// standard EXIF pass and a normalised fallback. In a cgo build with LibRaw the
+// standard EXIF pass (imagemeta, reading by offset) and a normalised fallback. In a cgo build with LibRaw the
 // fallback is LibRaw; in a ci or non-cgo build it reports that LibRaw is
 // unavailable. All file reads go through the core.FileSystem port.
 package metadata
@@ -11,10 +11,6 @@ import (
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
-
-// maxMetadataBytes bounds how much of a Photo is examined. EXIF and RAW
-// identification data live at the start of the supported formats.
-const maxMetadataBytes = 8 << 20
 
 // Reader reads Photo Metadata Fields from standard EXIF first and fills only
 // missing fields from the normalised fallback, as required by the metadata
@@ -32,12 +28,6 @@ type Option func(*Reader)
 // precedence without native libraries.
 func WithRawFallback(fallback core.MetadataReader) Option {
 	return func(r *Reader) { r.fallback = fallback }
-}
-
-// WithTIFFFallback selects the pure-Go TIFF subset instead of the default
-// LibRaw-normalised fallback. It cannot interpret camera RAW containers.
-func WithTIFFFallback() Option {
-	return func(r *Reader) { r.fallback = TIFFFallback{Files: r.files} }
 }
 
 // New creates a metadata Reader. LibRaw is the normalised fallback in a cgo
@@ -64,13 +54,16 @@ func (r *Reader) Read(ctx context.Context, file core.FileInfo) (core.Metadata, e
 	if !core.IsPhotoName(file.Name) {
 		return core.Metadata{}, fmt.Errorf("unsupported Photo type %q", file.Name)
 	}
-	data, err := readFilePrefix(ctx, r.files, file, maxMetadataBytes)
-	if err != nil {
-		return core.Metadata{}, err
-	}
-	exif, exifErr := parseEXIF(data)
+	exif, exifErr := readEXIF(ctx, r.files, file)
 	if exifErr != nil {
+		if err := ctx.Err(); err != nil {
+			return core.Metadata{}, err
+		}
 		exif = core.Metadata{}
+	}
+	if exifErr == nil && hasAllPhotoFields(exif) {
+		// The fallback could only fill blank fields; skip its RAW decode.
+		return exif, nil
 	}
 	fallback, fallbackErr := core.Metadata{}, error(nil)
 	if r.fallback != nil {
@@ -90,6 +83,13 @@ func (r *Reader) Read(ctx context.Context, file core.FileInfo) (core.Metadata, e
 		return core.Metadata{}, errors.New("no Photo metadata found")
 	}
 	return merged, nil
+}
+
+// hasAllPhotoFields reports whether every field the fallback could fill is
+// already set.
+func hasAllPhotoFields(m core.Metadata) bool {
+	return !m.DateTaken.IsZero() && m.Camera != "" && m.Lens != "" && m.FocalLength != 0 &&
+		m.ExposureTime != 0 && m.ISO != 0 && m.Aperture != 0 && m.Resolution.Width != 0 && m.Resolution.Height != 0
 }
 
 // fillMissing applies per-field precedence: EXIF values win, and the

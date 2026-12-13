@@ -15,10 +15,7 @@ func TestReaderUsesStandardEXIFWithoutLibRawForRAWPhoto(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read RAW Photo without LibRaw: %v", err)
 	}
-	if got.Camera != "Canon EOS R6" || got.DateTaken.IsZero() {
+	if got.Camera != "Canon EOS R6" || got.DateTaken.IsZero() || got.Lens == "" || got.ISO != 100 || got.ExposureTime != 0.25 {
 		t.Errorf("standard EXIF values are missing without LibRaw: %+v", got)
-	}
-	if got.Lens != "" || got.ISO != 0 || got.ExposureTime != 0 {
-		t.Errorf("LibRaw-normalised-only values should be blank: %+v", got)
 	}
 }

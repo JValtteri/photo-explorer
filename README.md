@@ -16,7 +16,9 @@ action backed by LibRaw.
 - `internal/adapters/localfs` — `FileSystem` port implementation using the
   local filesystem.
 - `internal/adapters/metadata` — `MetadataReader` port implementation: standard
-  EXIF first, injectable normalised fallback second.
+  EXIF first (`github.com/evanoberholster/imagemeta`, reading by offset through
+  the `FileSystem` port), injectable normalised fallback second, used only when
+  EXIF leaves Photo fields blank (for example RAF/ORF).
 - `internal/adapters/config` — `Configuration` port implementation storing JSON
   under the XDG config location.
 - `internal/adapters/preview` — `Previewer` port implementation: embedded JPEGs

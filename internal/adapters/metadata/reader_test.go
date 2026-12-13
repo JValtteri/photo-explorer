@@ -138,22 +138,116 @@ func TestReaderReadsCR3StandardEXIFWithTimezoneOffset(t *testing.T) {
 	}
 }
 
-func TestReaderUsesNormalisedFallbackForRAWPhoto(t *testing.T) {
-	fallback := fakeFallback{metadata: core.Metadata{
-		DateTaken:    time.Date(2021, 5, 12, 12, 21, 21, 0, time.UTC),
-		Camera:       "Canon EOS R6",
-		ISO:          400,
-		ExposureTime: 1.0 / 125,
-		Aperture:     2.8,
-		Resolution:   core.Resolution{Width: 3424, Height: 2288},
+func TestReaderTakesCompleteRAWMetadataFromEXIFWithoutFallback(t *testing.T) {
+	fallback := &countingFallback{metadata: core.Metadata{
+		Camera: "Fallback Camera", ISO: 400, ExposureTime: 1.0 / 125,
 	}}
 	got, err := metadata.New(localfs.New(), metadata.WithRawFallback(fallback)).Read(context.Background(), fixture("RAW_CANON_R6.CR3"))
 	if err != nil {
 		t.Fatalf("Read RAW Photo: %v", err)
 	}
-	if got.Camera != "Canon EOS R6" || got.ISO != 400 || got.ExposureTime != 1.0/125 {
+	want := core.Metadata{
+		DateTaken:    time.Date(2021, 5, 12, 12, 21, 21, 0, time.UTC),
+		Camera:       "Canon EOS R6",
+		Lens:         "RF70-200mm F2.8 L IS USM",
+		FocalLength:  200,
+		ExposureTime: 0.25,
+		ISO:          100,
+		Aperture:     25,
+		Resolution:   core.Resolution{Width: 3408, Height: 2272},
+	}
+	if got != want {
+		t.Errorf("CR3 EXIF values:\n got %+v\nwant %+v", got, want)
+	}
+	if fallback.calls != 0 {
+		t.Errorf("fallback was called %d times although EXIF supplied every Photo field", fallback.calls)
+	}
+}
+
+func TestReaderUsesNormalisedFallbackWhenEXIFCannotReadRAWPhoto(t *testing.T) {
+	data := []byte("FUJIFILMCCD-RAW not readable by the EXIF pass")
+	files := &recordingFS{data: map[string][]byte{"photo.RAF": data}}
+	info := files.info("photo.RAF", data)
+	fallback := &countingFallback{metadata: core.Metadata{
+		Camera: "FUJIFILM X-T4", ISO: 400, ExposureTime: 1.0 / 125,
+	}}
+	got, err := metadata.New(files, metadata.WithRawFallback(fallback)).Read(context.Background(), info)
+	if err != nil {
+		t.Fatalf("Read RAW Photo: %v", err)
+	}
+	if got.Camera != "FUJIFILM X-T4" || got.ISO != 400 || got.ExposureTime != 1.0/125 {
 		t.Errorf("normalised fallback values: got %+v", got)
 	}
+	if fallback.calls != 1 {
+		t.Errorf("fallback calls: got %d, want 1", fallback.calls)
+	}
+}
+
+func TestReaderReadsLargeRAWMetadataWithoutReadingWholeFile(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "fixtures", "RAW_CANON_R6.CR3"))
+	if err != nil {
+		t.Fatalf("read fixture for test: %v", err)
+	}
+	files := &recordingFS{data: map[string][]byte{"photo.CR3": data}}
+	info := files.info("photo.CR3", data)
+	got, err := metadata.New(files, metadata.WithRawFallback(fakeFallback{})).Read(context.Background(), info)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if got.Camera != "Canon EOS R6" {
+		t.Errorf("Camera: got %q", got.Camera)
+	}
+	if files.read == 0 || files.read > int64(len(data))/10 {
+		t.Errorf("read %d of %d bytes; want a small part of the File", files.read, len(data))
+	}
+}
+
+func TestReaderReadsLocalCR2Photos(t *testing.T) {
+	cases := []struct {
+		name     string
+		taken    time.Time
+		exposure float64
+	}{
+		{"portrait.CR2", time.Date(2026, 12, 13, 23, 36, 58, 0, time.UTC), 1.0 / 10},
+		{"landscape.CR2", time.Date(2026, 12, 13, 23, 36, 52, 0, time.UTC), 1.0 / 13},
+	}
+	for _, c := range cases {
+		location := filepath.Join("..", "..", "..", "test-data", c.name)
+		stat, err := os.Stat(location)
+		if err != nil {
+			t.Logf("skipping %s: %v", c.name, err)
+			continue
+		}
+		info := core.FileInfo{Name: c.name, Path: location, Size: stat.Size()}
+		got, err := metadata.New(localfs.New(), metadata.WithRawFallback(fakeFallback{})).Read(context.Background(), info)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		want := core.Metadata{
+			DateTaken:    c.taken,
+			Camera:       "Canon EOS 70D",
+			Lens:         "EF70-200mm f/2.8L IS USM",
+			FocalLength:  70,
+			ExposureTime: c.exposure,
+			ISO:          12800,
+			Aperture:     2.8,
+			Resolution:   core.Resolution{Width: 5472, Height: 3648},
+		}
+		if got != want {
+			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, want)
+		}
+	}
+}
+
+type countingFallback struct {
+	metadata core.Metadata
+	calls    int
+}
+
+func (f *countingFallback) Read(context.Context, core.FileInfo) (core.Metadata, error) {
+	f.calls++
+	return f.metadata, nil
 }
 
 func TestReaderLeavesFieldsBlankForUnsupportedCorruptAndEmbeddedPreviewEXIF(t *testing.T) {
