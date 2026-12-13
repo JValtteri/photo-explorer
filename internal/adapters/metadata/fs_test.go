@@ -14,7 +14,8 @@ import (
 type recordingFS struct {
 	data  map[string][]byte
 	infos map[string]core.FileInfo
-	opens int
+	opens int   // Open and OpenRandom calls
+	read  int64 // content bytes handed out by OpenRandom, to prove partial reads
 }
 
 func (f *recordingFS) List(context.Context, string) ([]core.FileInfo, error) { return nil, nil }
@@ -35,6 +36,28 @@ func (f *recordingFS) Open(_ context.Context, p string) (io.ReadCloser, error) {
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
+
+func (f *recordingFS) OpenRandom(_ context.Context, p string) (core.RandomReader, error) {
+	f.opens++
+	data, ok := f.data[p]
+	if !ok {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return &recordedFile{Reader: bytes.NewReader(data), fs: f}, nil
+}
+
+type recordedFile struct {
+	*bytes.Reader
+	fs *recordingFS
+}
+
+func (r *recordedFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := r.Reader.ReadAt(p, off)
+	r.fs.read += int64(n)
+	return n, err
+}
+
+func (r *recordedFile) Close() error { return nil }
 
 func (f *recordingFS) Mkdir(context.Context, string, string) error          { return nil }
 func (f *recordingFS) Create(context.Context, string, string) error         { return nil }

@@ -26,6 +26,15 @@ func (f *rawPortFS) Open(_ context.Context, _ string) (io.ReadCloser, error) {
 	f.opens++
 	return io.NopCloser(bytes.NewReader(f.data)), nil
 }
+func (f *rawPortFS) OpenRandom(_ context.Context, _ string) (core.RandomReader, error) {
+	f.opens++
+	return nopCloseFile{bytes.NewReader(f.data)}, nil
+}
+
+type nopCloseFile struct{ *bytes.Reader }
+
+func (nopCloseFile) Close() error { return nil }
+
 func (f *rawPortFS) Mkdir(context.Context, string, string) error          { return nil }
 func (f *rawPortFS) Create(context.Context, string, string) error         { return nil }
 func (f *rawPortFS) Rename(context.Context, string, string) error         { return nil }

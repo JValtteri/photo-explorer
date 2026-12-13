@@ -3,6 +3,7 @@ package localfs_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"path/filepath"
 	"testing"
@@ -79,6 +80,46 @@ func TestLocalFileSystemStatsAndOpensFixtureFiles(t *testing.T) {
 	}
 	if !bytes.Equal(data, []byte("hello")) {
 		t.Errorf("opened bytes: got %q, want %q", data, "hello")
+	}
+}
+
+func TestLocalFileSystemReadsFixtureFileAtOffsets(t *testing.T) {
+	fs := localfs.New()
+	ctx := context.Background()
+	location := filepath.Join("testdata", "fixture", "notes.txt")
+
+	reader, err := fs.OpenRandom(ctx, location)
+	if err != nil {
+		t.Fatalf("OpenRandom: %v", err)
+	}
+	defer reader.Close()
+	if reader.Size() != 5 {
+		t.Errorf("Size: got %d, want 5", reader.Size())
+	}
+	got := make([]byte, 3)
+	if _, err := reader.ReadAt(got, 2); err != nil {
+		t.Fatalf("ReadAt: %v", err)
+	}
+	if string(got) != "llo" {
+		t.Errorf("ReadAt(2): got %q, want %q", got, "llo")
+	}
+	if n, err := reader.ReadAt(make([]byte, 4), 3); n != 2 || !errors.Is(err, io.EOF) {
+		t.Errorf("ReadAt past end: got %d, %v; want 2, io.EOF", n, err)
+	}
+}
+
+func TestLocalFileSystemOpenRandomRejectsCancelledAndMissing(t *testing.T) {
+	fs := localfs.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := fs.OpenRandom(ctx, filepath.Join("testdata", "fixture", "notes.txt")); !errors.Is(err, context.Canceled) {
+		t.Errorf("OpenRandom with cancelled context: got %v, want context.Canceled", err)
+	}
+	if _, err := fs.OpenRandom(context.Background(), filepath.Join("testdata", "fixture", "missing.raw")); err == nil {
+		t.Error("OpenRandom of a missing File succeeded")
+	}
+	if _, err := fs.OpenRandom(context.Background(), filepath.Join("testdata", "fixture", "sub")); err == nil {
+		t.Error("OpenRandom of a Folder succeeded")
 	}
 }
 

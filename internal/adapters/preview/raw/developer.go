@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -121,7 +120,8 @@ func (d *Developer) Render(ctx context.Context, request core.PreviewRequest) (co
 }
 
 // readRawBytes reads the RAW Photo through the FileSystem port before handing
-// it to LibRaw as an in-memory buffer.
+// it to LibRaw as an in-memory buffer. LibRaw needs the whole File, so the
+// random-access open only saves buffer growth by sizing the read up front.
 func readRawBytes(ctx context.Context, files core.FileSystem, file core.FileInfo) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -129,12 +129,12 @@ func readRawBytes(ctx context.Context, files core.FileSystem, file core.FileInfo
 	if files == nil {
 		return nil, fmt.Errorf("RAW FileSystem is not configured for %q", file.Path)
 	}
-	reader, err := files.Open(ctx, file.Path)
+	reader, err := files.OpenRandom(ctx, file.Path)
 	if err != nil {
 		return nil, fmt.Errorf("open RAW Photo %q: %w", file.Path, err)
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, maxRawBytes))
+	data, err := core.ReadUpTo(reader, maxRawBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read RAW Photo %q: %w", file.Path, err)
 	}

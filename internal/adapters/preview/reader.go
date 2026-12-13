@@ -13,7 +13,6 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
-	"io"
 	"path"
 	"strings"
 
@@ -269,12 +268,12 @@ func readPhoto(ctx context.Context, files core.FileSystem, location string) ([]b
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	reader, err := files.Open(ctx, location)
+	reader, err := files.OpenRandom(ctx, location)
 	if err != nil {
 		return nil, fmt.Errorf("open Photo %q: %w", location, err)
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, maxPreviewBytes))
+	data, err := core.ReadUpTo(reader, maxPreviewBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read Photo %q: %w", location, err)
 	}

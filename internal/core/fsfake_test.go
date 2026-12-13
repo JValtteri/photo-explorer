@@ -33,6 +33,7 @@ type testFS struct {
 	onStat   func(context.Context, string) (core.FileInfo, error)
 	onList   func(context.Context, string) ([]core.FileInfo, error)
 	opens    map[string]int
+	read     map[string]int64 // content bytes handed out by Open and OpenRandom
 	listErr  error
 	statErr  error
 	openErr  error
@@ -190,7 +191,69 @@ func (f *testFS) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	if !ok {
 		return nil, errors.New("Entry not found: " + p)
 	}
-	return io.NopCloser(bytes.NewReader(append([]byte(nil), data...))), nil
+	return io.NopCloser(&countingContent{fs: f, path: p, r: bytes.NewReader(append([]byte(nil), data...))}), nil
+}
+
+// OpenRandom serves the same contents as Open for positioned reads. It shares
+// the open counter and the error hooks except onOpen, which returns a stream.
+func (f *testFS) OpenRandom(ctx context.Context, p string) (core.RandomReader, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	if f.opens == nil {
+		f.opens = make(map[string]int)
+	}
+	f.opens[p]++
+	openErr := f.openErr
+	data, ok := f.contents[p]
+	f.mu.Unlock()
+	if openErr != nil {
+		return nil, openErr
+	}
+	if !ok {
+		return nil, errors.New("Entry not found: " + p)
+	}
+	return &countingContent{fs: f, path: p, r: bytes.NewReader(append([]byte(nil), data...))}, nil
+}
+
+// countingContent records every content byte it returns, so tests can prove a
+// caller read only part of a File.
+type countingContent struct {
+	fs   *testFS
+	path string
+	r    *bytes.Reader
+}
+
+func (c *countingContent) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.fs.addRead(c.path, n)
+	return n, err
+}
+
+func (c *countingContent) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	c.fs.addRead(c.path, n)
+	return n, err
+}
+
+func (c *countingContent) Size() int64  { return c.r.Size() }
+func (c *countingContent) Close() error { return nil }
+
+func (f *testFS) addRead(p string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.read == nil {
+		f.read = make(map[string]int64)
+	}
+	f.read[p] += int64(n)
+}
+
+// bytesRead reports how many content bytes of one File callers have read.
+func (f *testFS) bytesRead(p string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.read[p]
 }
 
 func (f *testFS) openCount(p string) int {

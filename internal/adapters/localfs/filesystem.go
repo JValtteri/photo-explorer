@@ -78,6 +78,35 @@ func (f *FileSystem) Open(ctx context.Context, p string) (io.ReadCloser, error) 
 	return file, nil
 }
 
+// OpenRandom opens one local File for positioned reads. *os.File already
+// provides ReadAt via pread, so only the size is captured at open time.
+func (f *FileSystem) OpenRandom(ctx context.Context, p string) (core.RandomReader, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	file, err := os.Open(p)
+	if err != nil {
+		return nil, fmt.Errorf("open Entry %q: %w", p, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("stat Entry %q: %w", p, err)
+	}
+	if info.IsDir() {
+		file.Close()
+		return nil, fmt.Errorf("open Entry %q: is a Folder", p)
+	}
+	return &localFile{File: file, size: info.Size()}, nil
+}
+
+type localFile struct {
+	*os.File
+	size int64
+}
+
+func (l *localFile) Size() int64 { return l.size }
+
 func describe(location, name string, info os.FileInfo) core.FileInfo {
 	return core.FileInfo{
 		Name:        name,

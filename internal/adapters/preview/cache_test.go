@@ -14,10 +14,12 @@ import (
 )
 
 type countingFS struct {
-	data  map[string][]byte
-	infos map[string]core.FileInfo
-	opens int
-	stats int
+	data        map[string][]byte
+	infos       map[string]core.FileInfo
+	opens       int   // Open and OpenRandom calls
+	randomOpens int   // OpenRandom calls only
+	read        int64 // content bytes handed out, to prove partial reads
+	stats       int
 }
 
 func (f *countingFS) List(context.Context, string) ([]core.FileInfo, error) { return nil, nil }
@@ -39,6 +41,29 @@ func (f *countingFS) Open(_ context.Context, p string) (io.ReadCloser, error) {
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
+
+func (f *countingFS) OpenRandom(_ context.Context, p string) (core.RandomReader, error) {
+	f.opens++
+	f.randomOpens++
+	data, ok := f.data[p]
+	if !ok {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return &countedFile{Reader: bytes.NewReader(data), fs: f}, nil
+}
+
+type countedFile struct {
+	*bytes.Reader
+	fs *countingFS
+}
+
+func (c *countedFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.Reader.ReadAt(p, off)
+	c.fs.read += int64(n)
+	return n, err
+}
+
+func (c *countedFile) Close() error { return nil }
 
 func (f *countingFS) Mkdir(context.Context, string, string) error          { return nil }
 func (f *countingFS) Create(context.Context, string, string) error         { return nil }
@@ -86,6 +111,10 @@ func TestPreviewUsesFileSystemPortAndCachesUnchangedPhoto(t *testing.T) {
 	}
 	if files.opens != 1 {
 		t.Errorf("Photo opens: got %d, want 1 (one read, one cache hit)", files.opens)
+	}
+	if files.randomOpens != 1 || files.read != int64(len(data)) {
+		t.Errorf("random-access reads: got %d opens and %d bytes, want 1 and %d",
+			files.randomOpens, files.read, len(data))
 	}
 	if files.stats != 2 {
 		t.Errorf("Photo stats: got %d, want 2 (each render checks freshness)", files.stats)
