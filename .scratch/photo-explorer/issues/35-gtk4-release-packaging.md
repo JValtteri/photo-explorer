@@ -13,3 +13,4 @@
 - [ ] A local `scripts/package.sh` run produces a tar.gz, and the extracted binary starts. Don't push.
 
 ## Comments
+- From ticket 33: the GTK application ID is still `io.github.jvaltteri.PhotoExplorerGtkProto`. Rename it to the real app ID, and make the .desktop file name and `StartupWMClass` match it. Root builds now need `PKG_CONFIG_PATH=$PWD/build/pkgconfig` (the gobject-introspection shim) and libgtk-4-dev, so CI fails until this ticket lands.
