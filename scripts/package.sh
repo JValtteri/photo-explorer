@@ -9,23 +9,7 @@ version="${1:-0.1.0}"
 dist="$root/dist"
 stage="$dist/photo-explorer-$version"
 archive="$dist/photo-explorer-$version.tar.gz"
-mode="${PHOTO_EXPLORER_BUILD:-desktop}"
 libraw_link="${PHOTO_EXPLORER_LIBRAW:-static}"
-
-case "$mode" in
-  desktop)
-    tags=fyne
-    ;;
-  headless)
-    # Local smoke builds only. The resulting binary has no desktop window and
-    # is not an installable application.
-    tags=""
-    ;;
-  *)
-    echo "PHOTO_EXPLORER_BUILD must be desktop or headless" >&2
-    exit 2
-    ;;
-esac
 
 # static_archive NAME PKG: absolute path of libNAME.a, looked up in the libdir
 # pkg-config reports for PKG, then in the C compiler's search path.
@@ -103,7 +87,7 @@ case "$libraw_link" in
     ;;
 esac
 
-go build ${tags:+-tags "$tags"} -o "$stage/photo-explorer" ./cmd/photo-explorer-fyne
+go build -o "$stage/photo-explorer" ./cmd/photo-explorer
 
 if [[ "$libraw_link" == static ]]; then
   needed="$(readelf -d "$stage/photo-explorer" | awk '/\(NEEDED\)/ { print $NF }')"

@@ -335,7 +335,7 @@ func (a *app) showPreview(s shownPreview) {
 	pv.status.SetText(view.Status)
 	pv.develop.SetSensitive(view.Pile == nil && core.IsRawName(view.Entry.Name) && view.Mode != core.PreviewDeveloped)
 	// The preview's own problems ("unsupported Photo preview") stay in the
-	// panel's status line, as in the Fyne UI; the window status bar keeps
+	// panel's status line; the window status bar keeps
 	// the last operation's result instead of having it overwritten.
 	pv.shows++
 }

@@ -1,6 +1,6 @@
 # Photo Explorer
 
-A Linux desktop explorer shell built with Go and Fyne. It opens a start
+A Linux desktop explorer shell built with Go and GTK4 (gotk4). It opens a start
 **Folder** and lists its **Folders** and **Files** as **Entries** in a detail
 view with all fifteen **Metadata Fields**; Photo values are filled where
 available and blank elsewhere. A breadcrumb bar, Back/Forward/Up buttons and a
@@ -32,24 +32,32 @@ action backed by LibRaw.
 - `cmd/photo-explorer` — launches the GTK4 UI: `photo-explorer [-folder F] [F]`,
   `-smoke` runs automated checks against the live window (see
   `docs/MANUAL-CHECKS.md`).
-- `internal/ui`, `cmd/photo-explorer-fyne` — the old Fyne UI, kept until
-  ticket 34 removes it. The `fyne` build tag and the packaging script produce
-  its windowed app; without that tag it uses a headless software driver for
-  local smoke tests only.
 
 ## Commands
 
-The GTK4 UI needs `libgtk-4-dev`. gotk4 v0.3.1 asks pkg-config for
+The GTK4 UI needs `libgtk-4-dev` and RAW support needs `libraw-dev` (both with
+`pkg-config`; on Debian/Ubuntu `sudo apt install libgtk-4-dev libraw-dev
+pkg-config`). gotk4 v0.3.1 asks pkg-config for
 `gobject-introspection-1.0`; `build/pkgconfig/` shims it, so prefix builds
 with `PKG_CONFIG_PATH=$PWD/build/pkgconfig` (or install
 `libgirepository1.0-dev`). The first build compiles gotk4 for about 10 minutes.
 
 ```sh
 go test ./...                         # core, adapters, GTK4 UI and XDG config tests
-go build ./...                        # headless driver, real LibRaw developer
-go build -tags ci ./...               # headless compile without GL/X11/LibRaw headers
+go build ./...                        # GTK4 UI, real LibRaw developer
+go build -tags ci ./...               # stub RAW developer, no LibRaw headers needed
 go vet ./...
 ```
+
+Run the app on a start **Folder** (defaults to the home Folder):
+
+```sh
+go build -o photo-explorer ./cmd/photo-explorer
+./photo-explorer -folder /path/to/folder
+```
+
+`-smoke` runs automated checks against the live window and exits; see
+`docs/MANUAL-CHECKS.md`.
 
 Go 1.26 and cgo are required for RAW development. On Debian/Ubuntu install
 `libraw-dev` and `pkg-config` so the in-repo binding (`internal/adapters/libraw`)
@@ -65,40 +73,16 @@ embedded previews still work and no native LibRaw headers are needed.
 Development builds (`go build`, `go test`) link the system LibRaw dynamically.
 Release packages link it statically; see Packaging.
 
-A Fyne desktop build needs Fyne's native headers (`libgl1-mesa-dev`,
-`libegl1-mesa-dev`, `xorg-dev`, `libwayland-dev`, `libxkbcommon-dev` and
-`wayland-protocols` on Debian/Ubuntu; X11-only builds additionally need
-`-tags x11`):
-
-```sh
-go build -tags fyne -o photo-explorer-fyne ./cmd/photo-explorer-fyne
-./photo-explorer-fyne -folder /path/to/folder
-```
-
-If those libraries are unavailable, use the documented headless fallback. It
-constructs the same Fyne shell with the software driver, prints the listed
-**Entries**, and exits without opening a window:
-
-```sh
-go run ./cmd/photo-explorer-fyne -folder internal/adapters/localfs/testdata/fixture
-```
-
-Expected output starts with the **Folder** `sub`, followed by the fixture
-**Files** in case-insensitive Name order.
-
 ## Packaging
 
 ```sh
-./scripts/package.sh [version]         # installable desktop app by default
-PHOTO_EXPLORER_BUILD=headless ./scripts/package.sh [version]  # local smoke only
+./scripts/package.sh [version]
 ```
 
-Packaging builds with `-tags fyne` and fails clearly when the native GL/X11
-libraries are missing; it never silently substitutes a headless binary. The
-archive contains the binary, `photo-explorer.desktop`, `icon.png`,
-`THIRD-PARTY-NOTICES.md` and a `licenses/` folder. The `headless` override is
-only for local smoke runs: its binary has no desktop window and must not be
-distributed as the application.
+Packaging builds `./cmd/photo-explorer` (the GTK4 UI). The archive contains the
+binary, `photo-explorer.desktop`, `icon.png`, `THIRD-PARTY-NOTICES.md` and a
+`licenses/` folder. GTK4 packaging (runtime dependency, desktop entry, CI
+packages) is reworked in ticket 35.
 
 LibRaw changes its soname between releases (`libraw.so.23` for 0.21, and so
 on), and libjpeg's soname differs between distributions, so packaging links
@@ -108,7 +92,7 @@ temporary `libraw_r.pc` naming `libraw_r.a`, `liblcms2.a` and `libjpeg.a`,
 builds with a private `GOCACHE` (Go's build cache does not track pkg-config
 output) and fails if the binary still needs a
 shared `libraw`, `liblcms2` or `libjpeg`. glibc, libstdc++, libgomp and the
-GL/X11 libraries stay dynamic. `PHOTO_EXPLORER_LIBRAW=dynamic` skips the static
+GTK4 libraries stay dynamic. `PHOTO_EXPLORER_LIBRAW=dynamic` skips the static
 link for local packaging without the static archives; such an archive is not
 portable.
 
@@ -140,7 +124,8 @@ already released commit is a no-op.
 
 ## Configuration
 
-There is no preference UI yet. Preferences live at
+Preferences (columns, widths, sort, preview panel) are edited in the app's
+Preferences window and live at
 `$XDG_CONFIG_HOME/photo-explorer/preferences.json` (or
 `$HOME/.config/photo-explorer/preferences.json` when `XDG_CONFIG_HOME` is
 unset). `StartFolder` defaults to the user's home Folder and can be overridden
@@ -173,9 +158,9 @@ on launch with `-folder`.
   CMT1 tag). The gitignored `test-data/*.CR2` camera files add a local check
   and are skipped when missing.
 
-Fyne widget-level tests are intentionally out of scope; the headless smoke run
-covers shell construction. Breadcrumb, tree and button gestures were also
-checked manually with the headless test driver.
+- The GTK4 UI has unit tests for its pure helpers and the GIO `FileSystem`
+  adapter (`internal/gtkui`); widget behaviour is checked against the live
+  window by `photo-explorer -smoke` and by `docs/MANUAL-CHECKS.md`.
 
 ## Notes for later tickets
 
