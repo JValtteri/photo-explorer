@@ -152,8 +152,13 @@ func (e *Explorer) statusForLocked(folder string) StatusBar {
 	state := FolderSizeCalculating
 	var size int64
 	if group, ok := e.childSizes[folder]; ok {
-		total := group.totalLocked()
+		total := e.groupTotalLocked(group)
 		state, size = total.state, total.size
+	}
+	// The Folder's size as a child of its parent is its total, so a
+	// cached one stands in until its own child Folders are all known.
+	if cached, ok := e.folderSizes[folder]; ok && state != FolderSizeReady && cached.state == FolderSizeReady {
+		state, size = cached.state, cached.size
 	}
 	sizeText := CalculatingText
 	switch state {

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"path"
 	"strings"
 )
 
@@ -54,10 +55,13 @@ func (e *Explorer) CreateFolder(ctx context.Context, name string) ([]Entry, erro
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
-	if err := e.files.Mkdir(ctx, e.CurrentFolder(), name); err != nil {
+	folder := e.CurrentFolder()
+	err := e.files.Mkdir(ctx, folder, name)
+	e.forgetFolderSizes(path.Join(folder, name))
+	if err != nil {
 		return nil, err
 	}
-	return e.Refresh(ctx)
+	return e.relist(ctx)
 }
 
 // CreateFile creates an empty child File of the current Folder and returns the
@@ -66,10 +70,13 @@ func (e *Explorer) CreateFile(ctx context.Context, name string) ([]Entry, error)
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
-	if err := e.files.Create(ctx, e.CurrentFolder(), name); err != nil {
+	folder := e.CurrentFolder()
+	err := e.files.Create(ctx, folder, name)
+	e.forgetFolderSizes(path.Join(folder, name))
+	if err != nil {
 		return nil, err
 	}
-	return e.Refresh(ctx)
+	return e.relist(ctx)
 }
 
 // Rename gives one Entry a new Name in place and returns the refreshed detail
@@ -78,34 +85,42 @@ func (e *Explorer) Rename(ctx context.Context, p, newName string) ([]Entry, erro
 	if err := validateName(newName); err != nil {
 		return nil, err
 	}
-	if err := e.files.Rename(ctx, p, newName); err != nil {
+	err := e.files.Rename(ctx, p, newName)
+	e.forgetFolderSizes(p, path.Join(path.Dir(p), newName))
+	if err != nil {
 		return nil, err
 	}
-	return e.Refresh(ctx)
+	return e.relist(ctx)
 }
 
 // Copy duplicates the selected Entries into a destination Folder and returns
 // the refreshed detail view of the current Folder.
 func (e *Explorer) Copy(ctx context.Context, paths []string, destination string) ([]Entry, error) {
 	if len(paths) == 0 || destination == "" {
-		return e.Refresh(ctx)
+		return e.relist(ctx)
 	}
-	if err := e.files.Copy(ctx, paths, destination); err != nil {
+	err := e.files.Copy(ctx, paths, destination)
+	e.forgetFolderSizes(targets(paths, destination)...)
+	e.changedFolderSizes(destination)
+	if err != nil {
 		return nil, err
 	}
-	return e.Refresh(ctx)
+	return e.relist(ctx)
 }
 
 // Move relocates the selected Entries into a destination Folder and returns
 // the refreshed detail view of the current Folder.
 func (e *Explorer) Move(ctx context.Context, paths []string, destination string) ([]Entry, error) {
 	if len(paths) == 0 || destination == "" {
-		return e.Refresh(ctx)
+		return e.relist(ctx)
 	}
-	if err := e.files.Move(ctx, paths, destination); err != nil {
+	err := e.files.Move(ctx, paths, destination)
+	e.forgetFolderSizes(append(targets(paths, destination), paths...)...)
+	e.changedFolderSizes(append(parents(paths), destination)...)
+	if err != nil {
 		return nil, err
 	}
-	return e.Refresh(ctx)
+	return e.relist(ctx)
 }
 
 // Delete sends every selected Entry that can be trashed to the XDG trash.
@@ -114,9 +129,23 @@ func (e *Explorer) Move(ctx context.Context, paths []string, destination string)
 // nothing is changed. The permanent Delete port is the only non-trash path.
 func (e *Explorer) Delete(ctx context.Context, paths []string, confirm DeleteConfirmation) ([]Entry, error) {
 	if len(paths) == 0 {
-		return e.Refresh(ctx)
+		return e.relist(ctx)
 	}
+	err := e.remove(ctx, paths, confirm)
+	if errors.Is(err, ErrDeleteCancelled) {
+		return nil, err
+	}
+	// Whatever was removed, even if a later step failed, is measured anew.
+	e.forgetFolderSizes(paths...)
+	e.changedFolderSizes(parents(paths)...)
+	if err != nil {
+		return nil, err
+	}
+	return e.relist(ctx)
+}
 
+// remove trashes or, once confirmed, permanently deletes paths.
+func (e *Explorer) remove(ctx context.Context, paths []string, confirm DeleteConfirmation) error {
 	trashable := make([]string, 0, len(paths))
 	permanent := make([]string, 0)
 	for _, p := range paths {
@@ -133,28 +162,76 @@ func (e *Explorer) Delete(ctx context.Context, paths []string, confirm DeleteCon
 	// permanent-delete confirmation. Cancelling that warning changes nothing.
 	if len(permanent) > 0 {
 		if confirm == nil || !confirm(PermanentDeleteWarning, append([]string(nil), permanent...)) {
-			return nil, ErrDeleteCancelled
+			return ErrDeleteCancelled
 		}
 	}
 	if len(trashable) > 0 {
 		if err := e.files.Trash(ctx, trashable); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, p := range permanent {
 		if err := e.files.Delete(ctx, p); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return e.Refresh(ctx)
+	return nil
 }
 
-// Refresh relists the current Folder so the detail view shows the result of an
-// operation. It keeps the Folder and the navigation history unchanged.
+// Refresh relists the current Folder. It keeps the Folder and the navigation
+// history unchanged, and measures the Folder's child Folders anew: their
+// cached sizes, and those of every Folder under it, are dropped, as are the
+// cached sizes of its ancestors, which include it.
 func (e *Explorer) Refresh(ctx context.Context) ([]Entry, error) {
 	folder := e.CurrentFolder()
-	e.forgetFolderSize(folder)
-	return e.runList(ctx, folder, listRefresh)
+	e.forgetFolderSizes(folder)
+	e.changedFolderSizes(folder)
+	return e.relist(ctx)
+}
+
+// relist lists the current Folder again after an operation, keeping the
+// cached child Folder sizes the operation did not make stale.
+func (e *Explorer) relist(ctx context.Context) ([]Entry, error) {
+	return e.runList(ctx, e.CurrentFolder(), listRefresh)
+}
+
+// forgetFolderSizes drops the cached sizes of Paths that appeared,
+// disappeared or were replaced, and of the Folders under them.
+func (e *Explorer) forgetFolderSizes(paths ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, p := range paths {
+		e.forgetFolderSizesLocked(p)
+	}
+}
+
+// changedFolderSizes drops the cached sizes of Folders whose contents
+// changed, and of their ancestors.
+func (e *Explorer) changedFolderSizes(folders ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, folder := range folders {
+		e.changedFolderSizesLocked(folder)
+	}
+}
+
+// targets are the Paths that copying or moving paths into destination
+// creates or replaces.
+func targets(paths []string, destination string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, path.Join(destination, path.Base(p)))
+	}
+	return out
+}
+
+// parents are the Folders holding paths.
+func parents(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, path.Dir(path.Clean(p)))
+	}
+	return out
 }
 
 func validateName(name string) error {

@@ -40,7 +40,11 @@ type Explorer struct {
 
 	// childSizes measures the child Folders of the shown Folder, and of
 	// Folders left within the grace period, by Folder.
-	childSizes    map[string]*childSizeGroup
+	childSizes map[string]*childSizeGroup
+	// folderSizes caches finished child Folder sizes by Path for the
+	// session; sizeToken numbers their measurements.
+	folderSizes   map[string]childSize
+	sizeToken     uint64
 	sizeListeners map[uint64]func(FolderSizesUpdate)
 }
 
@@ -55,6 +59,7 @@ func newExplorer(files FileSystem) *Explorer {
 
 		metaListeners: make(map[uint64]func(MetadataUpdate)),
 		childSizes:    make(map[string]*childSizeGroup),
+		folderSizes:   make(map[string]childSize),
 		sizeListeners: make(map[uint64]func(FolderSizesUpdate)),
 	}
 }

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"path"
+	"strings"
 	"time"
 )
 
@@ -24,12 +25,61 @@ func (systemClock) AfterFunc(d time.Duration, f func()) Timer {
 	return time.AfterFunc(d, f)
 }
 
-// forgetFolderSize drops a Folder's measured or in-flight child Folder sizes,
-// and with them its total, so the next listing measures them anew.
-// Operations call this after changing the contents of the current Folder.
-func (e *Explorer) forgetFolderSize(folder string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+// The session cache of Folder sizes (Explorer.folderSizes) holds each child
+// Folder's finished size by Path, as counted in its parent: "—" for one that
+// is unreadable or on another filesystem. File operations and Refresh drop
+// the entries they make stale, so those Folders are measured again when
+// their parent is shown.
+
+// changedFolderSizesLocked drops the cached sizes a change of contents at p
+// makes stale: p's own and every ancestor's, whose sizes include it. p's
+// shown total is dropped too, unless p is the current Folder, whose next
+// listing recounts its Files. The ancestors keep their other child sizes.
+func (e *Explorer) changedFolderSizesLocked(p string) {
+	p = path.Clean(p)
+	if p != e.folder {
+		e.dropGroupLocked(p)
+	}
+	for {
+		delete(e.folderSizes, p)
+		parent := path.Dir(p)
+		if group, ok := e.childSizes[parent]; ok {
+			delete(group.measuring, p)
+		}
+		if parent == p {
+			return
+		}
+		p = parent
+	}
+}
+
+// forgetFolderSizesLocked drops everything known about p and the Folders
+// under it, for a Path that appears, disappears or is measured anew.
+func (e *Explorer) forgetFolderSizesLocked(p string) {
+	p = path.Clean(p)
+	under := func(q string) bool {
+		return q == p || strings.HasPrefix(q, p+"/") || p == "/"
+	}
+	for q := range e.folderSizes {
+		if under(q) {
+			delete(e.folderSizes, q)
+		}
+	}
+	for folder, group := range e.childSizes {
+		if under(folder) {
+			e.dropGroupLocked(folder)
+			continue
+		}
+		for q := range group.measuring {
+			if under(q) {
+				delete(group.measuring, q)
+			}
+		}
+	}
+}
+
+// dropGroupLocked stops and forgets a Folder's child size group.
+func (e *Explorer) dropGroupLocked(folder string) {
 	if group, ok := e.childSizes[folder]; ok {
 		if group.away != nil {
 			group.away.Stop()
