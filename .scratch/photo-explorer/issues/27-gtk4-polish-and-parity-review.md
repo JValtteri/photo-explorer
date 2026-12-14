@@ -12,3 +12,5 @@
 - [ ] Window size and pane state persist; app icon and window title set; looks right with Breeze (KDE) and Adwaita themes and in dark mode.
 - [ ] A parity table in this ticket's Comments maps spec user stories 1–80 to GTK4 UI: done / missing / differs, with a short note per gap.
 - [ ] `MANUAL-CHECKS.md` covers every feature for a final hands-on review.
+
+- Review notes to fold in: (1) preview-panel status messages (e.g. "unsupported Photo preview") overwrite an operation's success message right after it (found in ticket 25); (2) a superseded navigation shows "open: context canceled" in the status bar — drop `context.Canceled` silently; (3) offer `GSK_RENDERER=cairo` as the default when unset (fixes clipped text tops at fractional scale, ticket 21) — confirm with the user first.
