@@ -20,6 +20,7 @@ func (a *app) build() {
 	a.win = gtk.NewApplicationWindow(a.gapp)
 	a.win.SetTitle("Photo Explorer — GTK4 prototype")
 	a.win.SetDefaultSize(1000, 650)
+	a.buildActions()
 
 	css := gtk.NewCSSProvider()
 	css.LoadFromData(appCSS)
@@ -51,6 +52,16 @@ func iconButton(icon, tooltip string, onClick func()) *gtk.Button {
 	return b
 }
 
+// actionButton is a toolbar button for a window action (ops.go); it greys
+// out with the action.
+func actionButton(icon, tooltip, action string) *gtk.Button {
+	b := gtk.NewButtonFromIconName(icon)
+	b.SetTooltipText(tooltip)
+	b.AddCSSClass("flat")
+	b.SetActionName("win." + action)
+	return b
+}
+
 func (a *app) buildToolbar() gtk.Widgetter {
 	a.back = iconButton("go-previous-symbolic", "Back (Alt+Left)", a.goBack)
 	a.forward = iconButton("go-next-symbolic", "Forward (Alt+Right)", a.goForward)
@@ -78,10 +89,11 @@ func (a *app) buildToolbar() gtk.Widgetter {
 	bar.Append(a.buildLocationBar())
 	bar.Append(iconButton("view-refresh-symbolic", "Refresh (F5)", func() { a.run("refresh", a.explorer.Refresh) }))
 	bar.Append(gtk.NewSeparator(gtk.OrientationVertical))
-	bar.Append(iconButton("edit-copy-symbolic", "Copy (Ctrl+C)", func() { a.copySelection(false) }))
-	bar.Append(iconButton("edit-cut-symbolic", "Cut (Ctrl+X)", func() { a.copySelection(true) }))
-	bar.Append(iconButton("edit-paste-symbolic", "Paste (Ctrl+V)", a.paste))
-	bar.Append(iconButton("user-trash-symbolic", "Move to Trash (Delete)", a.trashSelection))
+	bar.Append(actionButton("folder-new-symbolic", "New Folder (Ctrl+Shift+N)", "new-folder"))
+	bar.Append(actionButton("edit-copy-symbolic", "Copy (Ctrl+C)", "copy"))
+	bar.Append(actionButton("edit-cut-symbolic", "Cut (Ctrl+X)", "cut"))
+	bar.Append(actionButton("edit-paste-symbolic", "Paste (Ctrl+V)", "paste"))
+	bar.Append(actionButton("user-trash-symbolic", "Move to Trash (Delete)", "trash"))
 	bar.Append(gtk.NewSeparator(gtk.OrientationVertical))
 	bar.Append(a.buildPreviewToggle())
 	return bar
@@ -210,41 +222,56 @@ func (a *app) refreshNavigation() {
 }
 
 // shortcuts are window-wide. They run in the bubble phase, so a focused
-// location field keeps Backspace, Delete and Ctrl+C/X/V for its text.
+// text field (location, name popover) keeps Backspace, Delete, Ctrl+A and
+// Ctrl+C/X/V for its text. Enter is the list's own activation (detail.go).
 func (a *app) shortcuts() *gtk.EventControllerKey {
 	keys := gtk.NewEventControllerKey()
-	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
-		ctrl := state&gdk.ControlMask != 0
-		alt := state&gdk.AltMask != 0
-		switch {
-		case alt && keyval == gdk.KEY_Left:
-			a.goBack()
-		case alt && keyval == gdk.KEY_Right:
-			a.goForward()
-		case alt && keyval == gdk.KEY_Up:
-			a.goUp()
-		case keyval == gdk.KEY_BackSpace:
-			a.goUp()
-		case ctrl && keyval == gdk.KEY_l:
-			a.editLocation()
-		case ctrl && keyval == gdk.KEY_c:
-			a.copySelection(false)
-		case ctrl && keyval == gdk.KEY_x:
-			a.copySelection(true)
-		case ctrl && keyval == gdk.KEY_v:
-			a.paste()
-		case keyval == gdk.KEY_Delete:
-			a.trashSelection()
-		case keyval == gdk.KEY_F9:
-			a.setTreeVisible(!a.treeScroll.Visible())
-		case keyval == gdk.KEY_F11:
-			a.setPreviewOpen(!a.pv.box.Visible())
-		case keyval == gdk.KEY_F5:
-			a.run("refresh", a.explorer.Refresh)
-		default:
-			return false
-		}
-		return true
-	})
+	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool { return a.onKey(keyval, state) })
 	return keys
+}
+
+// onKey handles one window-wide key press and reports whether it did.
+// File operations go through the window actions, so a disabled action
+// (Rename with two Entries selected) ignores its key.
+func (a *app) onKey(keyval uint, state gdk.ModifierType) bool {
+	ctrl := state&gdk.ControlMask != 0
+	shift := state&gdk.ShiftMask != 0
+	alt := state&gdk.AltMask != 0
+	switch {
+	case alt && keyval == gdk.KEY_Left:
+		a.goBack()
+	case alt && keyval == gdk.KEY_Right:
+		a.goForward()
+	case alt && keyval == gdk.KEY_Up:
+		a.goUp()
+	case keyval == gdk.KEY_BackSpace:
+		a.goUp()
+	case ctrl && shift && (keyval == gdk.KEY_N || keyval == gdk.KEY_n):
+		a.activateAction("new-folder")
+	case ctrl && shift && (keyval == gdk.KEY_F || keyval == gdk.KEY_f):
+		a.activateAction("new-file")
+	case ctrl && keyval == gdk.KEY_l:
+		a.editLocation()
+	case ctrl && keyval == gdk.KEY_a:
+		a.activateAction("select-all")
+	case ctrl && keyval == gdk.KEY_c:
+		a.activateAction("copy")
+	case ctrl && keyval == gdk.KEY_x:
+		a.activateAction("cut")
+	case ctrl && keyval == gdk.KEY_v:
+		a.activateAction("paste")
+	case keyval == gdk.KEY_F2:
+		a.activateAction("rename")
+	case keyval == gdk.KEY_Delete:
+		a.activateAction("trash")
+	case keyval == gdk.KEY_F9:
+		a.setTreeVisible(!a.treeScroll.Visible())
+	case keyval == gdk.KEY_F11:
+		a.setPreviewOpen(!a.pv.box.Visible())
+	case keyval == gdk.KEY_F5:
+		a.run("refresh", a.explorer.Refresh)
+	default:
+		return false
+	}
+	return true
 }

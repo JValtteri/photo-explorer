@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path"
 	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -59,19 +60,34 @@ func (a *app) paste() {
 			a.setStatus("paste: " + err.Error())
 			return
 		}
-		paths := make([]string, len(uris))
-		for i, u := range uris {
-			paths[i] = a.fs.pathOf(gio.NewFileForURI(u))
-		}
-		dest := a.explorer.CurrentFolder()
-		log.Printf("paste: cut=%v %d Entries -> %s", cut, len(paths), dest)
-		if cut {
-			a.run("paste", func(ctx context.Context) ([]core.Entry, error) { return a.explorer.Move(ctx, paths, dest) })
-			a.win.Clipboard().SetText("")
-			return
-		}
-		a.run("paste", func(ctx context.Context) ([]core.Entry, error) { return a.explorer.Copy(ctx, paths, dest) })
+		a.pasteURIs(cut, uris)
 	})
+}
+
+// pasteURIs copies or moves the Files into the current Folder and selects
+// them there.
+func (a *app) pasteURIs(cut bool, uris []string) {
+	paths := make([]string, len(uris))
+	for i, u := range uris {
+		paths[i] = a.fs.pathOf(gio.NewFileForURI(u))
+	}
+	dest := a.explorer.CurrentFolder()
+	log.Printf("paste: cut=%v %d Entries -> %s", cut, len(paths), dest)
+	pasted := func() []string {
+		out := make([]string, len(paths))
+		for i, p := range paths {
+			out[i] = path.Join(dest, path.Base(p))
+		}
+		return out
+	}
+	if cut {
+		a.operate("paste", func(ctx context.Context) ([]core.Entry, error) { return a.explorer.Move(ctx, paths, dest) },
+			pasted, fmt.Sprintf("moved %d Entries here", len(paths)))
+		a.win.Clipboard().SetText("")
+		return
+	}
+	a.operate("paste", func(ctx context.Context) ([]core.Entry, error) { return a.explorer.Copy(ctx, paths, dest) },
+		pasted, fmt.Sprintf("copied %d Entries here", len(paths)))
 }
 
 // readClipboard calls done on the main thread.

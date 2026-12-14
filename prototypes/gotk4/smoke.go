@@ -18,7 +18,8 @@ import (
 // runSmoke exercises the live window without user input: header-click
 // sorting through core, multi-selection and the status bar, icons, the
 // location bar, a clipboard round trip through the display server, and
-// Folder activation with Back/Forward/Up. It never changes the filesystem.
+// Folder activation with Back/Forward/Up. File operations run only in a
+// throwaway Folder under $TMPDIR (smoke_ops.go).
 func (a *app) runSmoke() {
 	fail := func(format string, args ...any) {
 		log.Printf("SMOKE FAIL: "+format, args...)
@@ -117,7 +118,7 @@ func (a *app) runSmoke() {
 			log.Printf("smoke: status bar ok (%q)", got)
 		}
 		a.smokeColumns(fail, func() {
-			a.smokeNavigation(fail, func() { a.smokeTree(fail, func() { a.smokePreview(fail, a.smokeFinish) }) })
+			a.smokeNavigation(fail, func() { a.smokeTree(fail, func() { a.smokePreview(fail, func() { a.smokeOps(fail, a.smokeFinish) }) }) })
 		})
 	})
 }

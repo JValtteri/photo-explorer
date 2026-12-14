@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"slices"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -36,6 +35,7 @@ func (a *app) buildDetail() gtk.Widgetter {
 	a.sel.ConnectSelectionChanged(func(_, _ uint) {
 		a.explorer.SetSelection(a.selectedPaths())
 		a.focusPreview()
+		a.updateActions()
 	})
 	a.view = gtk.NewColumnView(a.sel)
 	a.view.SetShowColumnSeparators(true)
@@ -46,6 +46,7 @@ func (a *app) buildDetail() gtk.Widgetter {
 	a.view.Sorter().ConnectChanged(func(gtk.SorterChange) { a.onSortChanged() })
 	a.view.Columns().ConnectItemsChanged(func(_, _, _ uint) { a.onColumnsChanged() })
 	a.buildHeaderMenu()
+	a.buildContextMenu()
 	// activate fires on double-click and Enter.
 	a.view.ConnectActivate(a.activate)
 
@@ -60,8 +61,13 @@ func (a *app) buildDetail() gtk.Widgetter {
 }
 
 // activate opens a Folder in the detail view, or a File with the desktop's
-// default application.
+// default application. Enter on a row of a multi-selection opens the
+// whole selection.
 func (a *app) activate(pos uint) {
+	if a.sel.IsSelected(pos) && a.sel.Selection().Size() > 1 {
+		a.openSelection()
+		return
+	}
 	e, ok := a.byPath[a.model.String(pos)]
 	if !ok {
 		return
@@ -160,20 +166,6 @@ func (a *app) selectedPaths() []string {
 	return paths
 }
 
-// trashSelection goes through core.Explorer.Delete, whose Trash port call
-// the GIO adapter implements with g_file_trash. Permanent deletion is
-// refused in the prototype.
-func (a *app) trashSelection() {
-	paths := a.selectedPaths()
-	if len(paths) == 0 {
-		a.setStatus("nothing selected")
-		return
-	}
-	a.run("trash", func(ctx context.Context) ([]core.Entry, error) {
-		return a.explorer.Delete(ctx, paths, func(string, []string) bool { return false })
-	})
-}
-
 // show applies core's profile to the columns and shows the Entries in
 // core's sort order. When the same Folder lists the same Entries in the same
 // order (a refresh, or metadata that changed), the bound cells are updated
@@ -225,6 +217,7 @@ func (a *app) show(entries []core.Entry) {
 	a.syncTree()
 	a.setStatus(a.explorer.Status())
 	a.refreshSummary()
+	a.updateActions()
 	if hook := a.afterShow; hook != nil {
 		a.afterShow = nil
 		hook()

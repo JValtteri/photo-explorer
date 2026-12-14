@@ -3,10 +3,11 @@
 // a Folder path or a GVfs URI as the argument.
 //
 // Files: shell.go (window, toolbar, breadcrumbs, shortcuts), tree.go (the
-// folder tree), detail.go (the ColumnView, icons, activation, trash),
+// folder tree), detail.go (the ColumnView, icons, activation),
 // columns.go (profile columns, header sorting, column chooser, widths),
 // preview.go (the preview panel),
 // dnd.go (drag and drop),
+// ops.go (context menu, actions, file operations),
 // clipboard.go (copy/cut/paste), status.go (status bar), smoke.go (-smoke).
 package main
 
@@ -70,6 +71,9 @@ type app struct {
 	widthTimers    map[core.MetadataField]glib.SourceHandle
 	chooser        *chooser
 	splices        int // model replacements, for the smoke test
+
+	// File operations (ops.go).
+	ops opsUI
 
 	// Preview panel (preview.go).
 	pv previewUI

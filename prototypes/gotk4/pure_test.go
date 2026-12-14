@@ -122,3 +122,23 @@ func TestReorderMoves(t *testing.T) {
 		}
 	}
 }
+
+func TestStemLength(t *testing.T) {
+	cases := []struct {
+		name string
+		kind core.Kind
+		want int
+	}{
+		{"IMG_0001.CR2", core.FileKind, 8},
+		{"archive.tar.gz", core.FileKind, 11},
+		{"Ääkköset.jpg", core.FileKind, 8}, // characters, not bytes
+		{".bashrc", core.FileKind, -1},
+		{"README", core.FileKind, -1},
+		{"photos.2024", core.FolderKind, -1},
+	}
+	for _, c := range cases {
+		if got := stemLength(core.Entry{Name: c.name, Kind: c.kind}); got != c.want {
+			t.Errorf("stemLength(%q, %s) = %d, want %d", c.name, c.kind, got, c.want)
+		}
+	}
+}
