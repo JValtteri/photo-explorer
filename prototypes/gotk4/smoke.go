@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -95,7 +96,7 @@ func (a *app) runSmoke() {
 		} else {
 			log.Printf("smoke: status bar ok (%q)", got)
 		}
-		a.smokeNavigation(fail, a.smokeFinish)
+		a.smokeNavigation(fail, func() { a.smokeTree(fail, a.smokeFinish) })
 	})
 }
 
@@ -193,6 +194,125 @@ func (a *app) smokeNavigation(fail func(string, ...any), done func()) {
 		a.goBack()
 	}
 	a.activate(pos)
+}
+
+// whenRevealed runs fn once the tree has expanded to the current Folder.
+func (a *app) whenRevealed(fn func()) {
+	if a.treeReveal == "" {
+		fn()
+		return
+	}
+	a.afterReveal = fn
+}
+
+// smokeTree checks the folder tree: roots, that it follows navigation,
+// that selecting a child Folder row navigates, that drop hit-testing finds
+// the row, that Folders listed as empty lose their expander, and F9.
+func (a *app) smokeTree(fail func(string, ...any), done func()) {
+	if got := a.treeRoots.NItems(); int(got) != len(a.treeRootPaths) || got == 0 {
+		fail("tree roots: %d", got)
+	}
+	selected := func() string {
+		if item := a.treeSel.SelectedItem(); item != nil {
+			return rowPath(item.Cast().(*gtk.TreeListRow))
+		}
+		return ""
+	}
+	start := a.explorer.CurrentFolder()
+	tries := 0
+	var check func()
+	check = func() {
+		if got := selected(); got != start {
+			fail("tree selects %q, current Folder %q", got, start)
+		} else if tries == 0 {
+			log.Printf("smoke: tree follows navigation (%s)", start)
+		}
+		// The current Folder's own children load once its row is bound.
+		n := a.treeNodes[start]
+		if (n == nil || !n.loaded) && tries < 20 {
+			tries++
+			glib.TimeoutAdd(100, func() bool { check(); return false })
+			return
+		}
+		if n == nil || !n.loaded || len(n.children) == 0 {
+			log.Printf("smoke: tree navigation skipped (no child Folder)")
+			a.smokeTreeRows(fail)
+			done()
+			return
+		}
+		child := n.children[0]
+		row := a.treeSel.SelectedItem().Cast().(*gtk.TreeListRow)
+		row.SetExpanded(true)
+		childRow := row.ChildRow(0)
+		a.afterShow = func() {
+			a.whenRevealed(func() {
+				if a.explorer.CurrentFolder() != child || selected() != child {
+					fail("tree select: at %s, tree selects %s, want %s", a.explorer.CurrentFolder(), selected(), child)
+				} else {
+					log.Printf("smoke: tree row navigates (%s)", child)
+				}
+				// Let the list lay out the new rows before hit-testing them.
+				glib.TimeoutAdd(300, func() bool {
+					a.smokeTreeRows(fail)
+					a.afterShow = func() {
+						a.whenRevealed(func() {
+							if selected() != start {
+								fail("after Up the tree selects %s, want %s", selected(), start)
+							} else {
+								log.Printf("smoke: tree follows Up (%s)", start)
+							}
+							done()
+						})
+					}
+					a.goUp()
+					return false
+				})
+			})
+		}
+		a.treeSel.SetSelected(childRow.Position())
+	}
+	a.whenRevealed(check)
+}
+
+func (a *app) smokeTreeRows(fail func(string, ...any)) {
+	hits := 0
+	for _, c := range a.treeCells {
+		if c.path == "" || !c.root.Mapped() {
+			continue
+		}
+		x, y, ok := c.root.TranslateCoordinates(a.treeScroll, 4, 4)
+		if !ok || x < 0 || y < 0 || x >= float64(a.treeScroll.Width()) || y >= float64(a.treeScroll.Height()) {
+			continue // bound but scrolled out of view
+		}
+		if got := a.treeFolderAt(x, y); got != c.path {
+			fail("tree drop hit-test at row %s found %q", c.path, got)
+		}
+		hits++
+	}
+	if hits == 0 {
+		fail("no tree row to hit-test")
+	}
+	leaves := 0
+	for i := uint(0); i < a.treeModel.NItems(); i++ {
+		row := a.treeModel.Row(i)
+		if n := a.treeNodes[rowPath(row)]; n != nil && n.loaded && len(n.children) == 0 {
+			leaves++
+			if row.IsExpandable() {
+				fail("empty Folder %s still has an expander", rowPath(row))
+			}
+		}
+	}
+	log.Printf("smoke: tree rows ok (%d hit-tested, %d leaves without expander)", hits, leaves)
+
+	width := a.paned.Position()
+	a.treeToggle.SetActive(false) // as a click on the toolbar button
+	hidden := !a.treeScroll.Visible()
+	a.setTreeVisible(true) // as F9
+	if !hidden || !a.treeScroll.Visible() || !a.treeToggle.Active() || a.paned.Position() != width {
+		fail("tree toggle: hidden=%v visible=%v position=%d want %d", hidden, a.treeScroll.Visible(), a.paned.Position(), width)
+	} else {
+		log.Printf("smoke: tree toggle ok (width %d)", width)
+	}
 }
 
 func (a *app) smokeFinish() {

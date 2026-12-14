@@ -1,4 +1,4 @@
-# GTK4 prototype: manual checks (tickets 17, 21)
+# GTK4 prototype: manual checks (tickets 17, 21, 22)
 
 The prototype is its own Go module, so the main module's `go build ./...` and `go test ./...` never build it. It needs the GTK 4 and GLib dev packages, which are already installed here. gotk4 v0.3.1 is pinned because v0.4.x needs GLib 2.86, and this machine has 2.84. The first build compiles all of gotk4 and takes about 10 minutes, mostly one serial C compile of the GTK bindings. Later builds take about 5 seconds.
 
@@ -11,7 +11,7 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
    go test . && go build -o gotk4-proto .
    ./gotk4-proto -smoke ~/Pictures          # any Folder with 3+ Entries
    ```
-   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`. With a child Folder in the start Folder, the smoke log also shows `open Folder`, `back`, `forward` and `up` steps; otherwise `navigation skipped`.
+   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`. With a child Folder in the start Folder, the smoke log also shows `open Folder`, `back`, `forward` and `up` steps; otherwise `navigation skipped`. The `tree` lines check that the folder tree selects the current Folder, that selecting a child row navigates, drop hit-testing on tree rows, that empty Folders have no expander, and the tree toggle.
 
 2. **Make a scratch Folder.** Run `mkdir -p ~/pe-proto/{in,out}; touch ~/pe-proto/{a,b,c}.jpg; ./gotk4-proto ~/pe-proto`. Keep it out of `/tmp`: GIO refuses to trash on tmpfs ("system internal mounts").
 
@@ -59,5 +59,14 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
 
 17. **Look and feel (subjective).** Try fonts, dark mode (`GTK_THEME=Adwaita:dark ./gotk4-proto`), HiDPI scaling, and scrolling a Folder of 5,000+ Files.
     Pass: the window looks at home on your desktop and scrolling stays smooth.
+
+18. **Folder tree (ticket 22).** Start in `~/pe-proto`. Look at the tree on the left, expand `/` and a few Folders, then click a tree row. Navigate with a breadcrumb, Back, Forward, Up and a double-click on `in/`.
+    Pass: the roots are Home and `/`, with folder icons and expanders. Folders without child Folders lose their expander a moment after they show. Clicking a row opens that Folder. After every navigation the tree expands to the current Folder and selects it. Expanded Folders stay expanded while you navigate. For a GVfs location (step 11) the only root is the mount, named like `sftp://user@host`.
+
+19. **Tree toggle (ticket 22).** Drag the divider to make the tree wider, then press F9 twice, then click the tree button at the left of the toolbar twice.
+    Pass: the tree hides and comes back at the width you set, and the toolbar button shows the tree's state. The tree's visibility and width are not remembered across restarts yet (core has no setting for them).
+
+20. **Drop on the tree (ticket 22).** In `~/pe-proto`, drag `a.jpg` onto the tree row of `out/`. Then drag `b.jpg` onto a tree row with Ctrl held. Then drag a File from Dolphin onto a tree row.
+    Pass: the row under the pointer is highlighted during the drag. The first drop moves the File; the Ctrl drop and the drop from Dolphin copy it. The `drop:` log line names the tree Folder. Dropping on empty tree space is refused. The terminal shows no `gtk_drop_target` criticals, and a Folder that gets its first child Folder from a drop gains an expander.
 
 When you are done, record which steps passed in the ticket's Comments, tick the boxes, and choose between the two outcomes in the recommendation.

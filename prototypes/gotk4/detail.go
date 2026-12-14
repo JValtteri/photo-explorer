@@ -62,7 +62,7 @@ func (a *app) buildDetail() gtk.Widgetter {
 	// One drop target for the whole list. Per-cell targets nested inside a
 	// list-wide one made GTK 4.18 on Wayland lose track of the current drop
 	// (gtk_drop_target_handle_event assertions) and drops never arrived.
-	a.scroll.AddController(a.dropTarget())
+	a.scroll.AddController(a.dropTarget(dropZone{rowAt: a.folderRowAt, highlight: a.setDropRow, fallback: true}))
 	return a.scroll
 }
 
@@ -213,6 +213,7 @@ func (a *app) show(entries []core.Entry) {
 	}
 	a.explorer.SetSelection(a.selectedPaths())
 	a.refreshNavigation()
+	a.syncTree()
 	a.setStatus("")
 	a.refreshSummary()
 	if hook := a.afterShow; hook != nil {

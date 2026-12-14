@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"path"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -31,30 +32,47 @@ func (a *app) dragSource(c *cell) *gtk.DragSource {
 	return src
 }
 
-// dropTarget accepts GdkFileList drops anywhere in the list. A drop onto a
+// dropZone describes one view's single drop target: rowAt finds the Folder
+// row under the pointer, highlight marks it during the drag, and fallback
+// sends drops that miss every Folder row into the current Folder.
+type dropZone struct {
+	rowAt     func(x, y float64) string
+	highlight func(folder string)
+	fallback  bool
+}
+
+// dropTarget accepts GdkFileList drops anywhere in a view. A drop onto a
 // Folder row goes into that Folder; anything else (empty space, a File row,
-// the header) goes into the current Folder.
-func (a *app) dropTarget() *gtk.DropTarget {
+// the header) goes into the current Folder if the zone falls back, and is
+// refused otherwise.
+func (a *app) dropTarget(z dropZone) *gtk.DropTarget {
 	dt := gtk.NewDropTarget(gdk.GTypeFileList, gdk.ActionCopy|gdk.ActionMove)
 	dt.ConnectAccept(func(drop gdk.Dropper) bool {
 		return gdk.BaseDrop(drop).Formats().ContainGType(gdk.GTypeFileList)
 	})
+	destAt := func(x, y float64) string {
+		dest := z.rowAt(x, y)
+		if dest == "" && z.fallback {
+			dest = a.explorer.CurrentFolder()
+		}
+		return dest
+	}
 	choose := func(x, y float64) gdk.DragAction {
-		a.setDropRow(a.folderRowAt(x, y))
+		z.highlight(z.rowAt(x, y))
+		if destAt(x, y) == "" {
+			return 0
+		}
 		action, _ := a.dropAction(dt)
 		return action
 	}
 	dt.ConnectEnter(choose)
 	dt.ConnectMotion(choose)
-	dt.ConnectLeave(func() { a.setDropRow("") })
+	dt.ConnectLeave(func() { z.highlight("") })
 	dt.ConnectDrop(func(v *coreglib.Value, x, y float64) bool {
-		a.setDropRow("")
-		dest := a.folderRowAt(x, y)
-		if dest == "" {
-			dest = a.explorer.CurrentFolder()
-		}
+		z.highlight("")
+		dest := destAt(x, y)
 		files, ok := v.GoValue().(*gdk.FileList)
-		if !ok {
+		if !ok || dest == "" {
 			return false
 		}
 		action, internal := a.dropAction(dt)
@@ -68,6 +86,10 @@ func (a *app) dropTarget() *gtk.DropTarget {
 			gdk.BaseDrop(dt.CurrentDrop()).Actions())
 		if len(paths) == 0 || action == 0 || (internal && dest == a.explorer.CurrentFolder() && action == gdk.ActionMove) {
 			return false
+		}
+		a.treeDirty[dest] = true
+		for _, p := range paths {
+			a.treeDirty[path.Dir(p)] = true
 		}
 		intent := core.DropIntent{SourcePaths: paths, Destination: dest, Copy: action == gdk.ActionCopy, External: !internal}
 		a.run("drop", func(ctx context.Context) ([]core.Entry, error) { return a.explorer.Drop(ctx, intent) })

@@ -28,7 +28,14 @@ func (a *app) build() {
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
 	box.Append(a.buildToolbar())
 	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
-	box.Append(a.buildDetail())
+	a.paned = gtk.NewPaned(gtk.OrientationHorizontal)
+	a.paned.SetStartChild(a.buildTree())
+	a.paned.SetEndChild(a.buildDetail())
+	a.paned.SetResizeStartChild(false)
+	a.paned.SetShrinkStartChild(false)
+	a.paned.SetPosition(a.treeWidth)
+	a.paned.SetVExpand(true)
+	box.Append(a.paned)
 	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
 	box.Append(a.buildStatusBar())
 	a.win.SetChild(box)
@@ -52,11 +59,19 @@ func (a *app) buildToolbar() gtk.Widgetter {
 		b.SetSensitive(false)
 	}
 
+	a.treeToggle = gtk.NewToggleButton()
+	a.treeToggle.SetIconName("sidebar-show-symbolic")
+	a.treeToggle.SetTooltipText("Folder tree (F9)")
+	a.treeToggle.AddCSSClass("flat")
+	a.treeToggle.SetActive(true)
+	a.treeToggle.ConnectToggled(func() { a.setTreeVisible(a.treeToggle.Active()) })
+
 	bar := gtk.NewBox(gtk.OrientationHorizontal, 2)
 	bar.SetMarginTop(4)
 	bar.SetMarginBottom(4)
 	bar.SetMarginStart(4)
 	bar.SetMarginEnd(4)
+	bar.Append(a.treeToggle)
 	bar.Append(a.back)
 	bar.Append(a.forward)
 	bar.Append(a.up)
@@ -218,6 +233,8 @@ func (a *app) shortcuts() *gtk.EventControllerKey {
 			a.paste()
 		case keyval == gdk.KEY_Delete:
 			a.trashSelection()
+		case keyval == gdk.KEY_F9:
+			a.setTreeVisible(!a.treeScroll.Visible())
 		case keyval == gdk.KEY_F5:
 			a.run("refresh", a.explorer.Refresh)
 		default:

@@ -2,8 +2,9 @@
 // internal/core Explorer through a GIO-backed FileSystem adapter. Run it with
 // a Folder path or a GVfs URI as the argument.
 //
-// Files: shell.go (window, toolbar, breadcrumbs, shortcuts), detail.go (the
-// ColumnView, icons, activation, trash), dnd.go (drag and drop),
+// Files: shell.go (window, toolbar, breadcrumbs, shortcuts), tree.go (the
+// folder tree), detail.go (the ColumnView, icons, activation, trash),
+// dnd.go (drag and drop),
 // clipboard.go (copy/cut/paste), status.go (status bar), smoke.go (-smoke).
 package main
 
@@ -56,6 +57,28 @@ type app struct {
 	icons   map[string]*gio.Icon
 	dropRow string // Folder row highlighted during a drag, or ""
 
+	// Folder tree (tree.go).
+	paned         *gtk.Paned
+	treeToggle    *gtk.ToggleButton
+	treeWidth     int
+	treeScroll    *gtk.ScrolledWindow
+	treeView      *gtk.ListView
+	treeSel       *gtk.SingleSelection
+	treeModel     *gtk.TreeListModel
+	treeRoots     *gtk.StringList
+	treeRootPaths []string
+	home          string
+	treeNodes     map[string]*treeNode
+	treeDirty     map[string]bool // Folders whose children a drop changed
+	treeLoads     chan struct{}   // limits concurrent ChildFolders calls
+	treeGen       int             // bumped when the adapter changes
+	treeReveal    string          // Folder still being expanded to, or ""
+	treeSyncing   bool            // selection changes come from the app
+	treeDrop      string          // tree Folder highlighted during a drag
+	treeCells     map[uintptr]*treeCell
+	treeRowRoots  map[uintptr]*treeCell // by expander widget
+	afterReveal   func()                // smoke hook
+
 	smoke        bool
 	smokeStarted bool
 	afterShow    func() // smoke hook, called once after the next show
@@ -73,8 +96,11 @@ func main() {
 	a := &app{
 		ctx: context.Background(), byPath: map[string]core.Entry{},
 		cells: map[uintptr]*cell{}, roots: map[uintptr]*cell{}, icons: map[string]*gio.Icon{},
-		smoke: *smoke,
+		smoke: *smoke, treeWidth: defaultTreeWidth, treeLoads: make(chan struct{}, 4),
+		treeNodes: map[string]*treeNode{}, treeDirty: map[string]bool{},
+		treeCells: map[uintptr]*treeCell{}, treeRowRoots: map[uintptr]*treeCell{},
 	}
+	a.home, _ = os.UserHomeDir()
 	a.gapp = gtk.NewApplication("io.github.jvaltteri.PhotoExplorerGtkProto", gio.ApplicationNonUnique)
 	a.gapp.ConnectActivate(func() {
 		a.build()
@@ -131,6 +157,7 @@ func (a *app) openLocation(arg string) {
 		}
 		a.fs, a.explorer = fs, explorer
 		a.watchStatus()
+		a.resetTree()
 	}
 	explorer := a.explorer
 	go func() {
