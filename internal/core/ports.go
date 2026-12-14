@@ -96,10 +96,17 @@ func ReadUpTo(r RandomReader, limit int64) ([]byte, error) {
 // FileInfo is the filesystem-neutral description of one Entry. Created is
 // zero when the filesystem does not expose a birth time; in particular, an
 // inode change time is never presented as a creation time.
+//
+// IsSymlink marks an Entry reached through a symbolic link; a link to a
+// Folder still has IsFolder set so it can be opened. Filesystem is an opaque
+// identifier of the filesystem the Entry lives on, empty when unknown; Folder
+// size scans use both to stay on the measured Folder's own tree.
 type FileInfo struct {
 	Name        string
 	Path        string
 	IsFolder    bool
+	IsSymlink   bool
+	Filesystem  string
 	Size        int64
 	Created     time.Time
 	Modified    time.Time

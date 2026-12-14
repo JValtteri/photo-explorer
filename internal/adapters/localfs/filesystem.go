@@ -112,6 +112,8 @@ func describe(location, name string, info os.FileInfo) core.FileInfo {
 		Name:        name,
 		Path:        location,
 		IsFolder:    info.IsDir(),
+		IsSymlink:   info.Mode()&os.ModeSymlink != 0,
+		Filesystem:  filesystem(info),
 		Size:        info.Size(),
 		Created:     birthTime(location),
 		Modified:    info.ModTime(),
@@ -131,6 +133,16 @@ func birthTime(location string) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(stat.Btime.Sec, int64(stat.Btime.Nsec)).UTC()
+}
+
+// filesystem names the device an Entry lives on, so Folder size scans can
+// stay on one filesystem.
+func filesystem(info os.FileInfo) string {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return strconv.FormatUint(uint64(stat.Dev), 10)
 }
 
 func owner(info os.FileInfo) string {

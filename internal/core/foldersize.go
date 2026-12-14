@@ -134,9 +134,24 @@ func (e *Explorer) scanFolderSize(ctx context.Context, folder string, generation
 }
 
 // folderSize sums the sizes of all Files in a Folder and its child Folders,
-// reading every location through the FileSystem port. Visited paths prevent
-// cycles from looping forever.
+// reading every location through the FileSystem port, like du -sx:
+//
+//   - A child Folder that cannot be listed (permission denied, vanished while
+//     scanning) is skipped and the rest is still counted. Only a failure to
+//     list the measured Folder itself, or cancellation, ends the scan.
+//   - Symbolic links are never followed, so links to / or back into the tree
+//     (Wine's dosdevices, Steam runtimes) cannot loop or leave the Folder.
+//   - Folders on another filesystem than the measured Folder (mount points)
+//     are skipped, so network shares and pseudo-filesystems are not walked.
+//     When the adapter does not report a filesystem, everything is counted.
+//
+// Visited paths guard against any remaining cycles.
 func folderSize(ctx context.Context, files FileSystem, folder string) (int64, error) {
+	root := path.Clean(folder)
+	filesystem := ""
+	if info, err := files.Stat(ctx, root); err == nil {
+		filesystem = info.Filesystem
+	}
 	var total int64
 	visited := make(map[string]bool)
 	var visit func(string) error
@@ -151,13 +166,22 @@ func folderSize(ctx context.Context, files FileSystem, folder string) (int64, er
 		visited[clean] = true
 		infos, err := files.List(ctx, clean)
 		if err != nil {
-			return err
+			if clean == root || ctx.Err() != nil {
+				return err
+			}
+			return nil
 		}
 		for _, info := range infos {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if info.IsSymlink {
+				continue
+			}
 			if info.IsFolder {
+				if filesystem != "" && info.Filesystem != "" && info.Filesystem != filesystem {
+					continue
+				}
 				child := info.Path
 				if child == "" {
 					child = path.Join(clean, info.Name)
@@ -171,7 +195,7 @@ func folderSize(ctx context.Context, files FileSystem, folder string) (int64, er
 		}
 		return nil
 	}
-	if err := visit(folder); err != nil {
+	if err := visit(root); err != nil {
 		return 0, err
 	}
 	return total, nil

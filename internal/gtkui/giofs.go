@@ -56,7 +56,8 @@ type gioFS struct {
 var _ core.FileSystem = (*gioFS)(nil)
 
 const listAttributes = "standard::name,standard::display-name,standard::type,standard::size," +
-	"time::modified,time::created,owner::user,unix::mode,access::can-trash"
+	"time::modified,time::created,owner::user,unix::mode,access::can-trash," +
+	"standard::is-symlink,id::filesystem"
 
 // file maps a core path (or foreign URI) to a GFile.
 func (g *gioFS) file(p string) *gio.File {
@@ -91,8 +92,12 @@ func (g *gioFS) describe(location string, info *gio.FileInfo) core.FileInfo {
 		Name:     info.DisplayName(),
 		Path:     location,
 		IsFolder: info.FileType() == gio.FileTypeDirectory,
-		Size:     info.Size(),
-		Owner:    info.AttributeString("owner::user"),
+		// GIO follows links when typing an Entry, so a link to a Folder
+		// is still a Folder; IsSymlink tells size scans not to enter it.
+		IsSymlink:  info.IsSymlink(),
+		Filesystem: info.AttributeString("id::filesystem"),
+		Size:       info.Size(),
+		Owner:      info.AttributeString("owner::user"),
 	}
 	if fi.IsFolder {
 		fi.Size = 0

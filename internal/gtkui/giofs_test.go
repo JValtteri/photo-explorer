@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -240,5 +241,44 @@ func TestGioFSListPermissionDenied(t *testing.T) {
 	}
 	if _, err := explorer.ChildFolders(ctx, filepath.Join(dir, "missing")); err == nil || isPermissionDenied(err) {
 		t.Errorf("missing folder: err %v, want a non-permission error", err)
+	}
+}
+
+// TestGioFSFolderSizeSkipsLinksAndUnreadableFolders is ticket 40's case: a
+// home folder holding a link to / (Wine's z:) and a Folder it cannot read
+// must still get a total instead of "—".
+func TestGioFSFolderSizeSkipsLinksAndUnreadableFolders(t *testing.T) {
+	dir := fixture(t)
+	if err := os.Symlink("/", filepath.Join(dir, "z:")); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "secret"), []byte("hidden"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+
+	ctx := context.Background()
+	explorer, err := core.NewExplorer(ctx, &gioFS{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := explorer.Open(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for explorer.StatusSummary().FolderSize == core.FolderSizeCalculating && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	status := explorer.StatusSummary()
+	// b.jpg (11) + A.txt (1) + sub/deep/c.txt (1); not / and not locked/.
+	if status.FolderSize != core.FolderSizeReady || status.Size != 13 {
+		t.Errorf("status = %#v, want ready with 13 bytes", status)
 	}
 }
