@@ -1,8 +1,8 @@
-# GTK4 prototype: manual checks (ticket 17)
+# GTK4 prototype: manual checks (tickets 17, 21)
 
 The prototype is its own Go module, so the main module's `go build ./...` and `go test ./...` never build it. It needs the GTK 4 and GLib dev packages, which are already installed here. gotk4 v0.3.1 is pinned because v0.4.x needs GLib 2.86, and this machine has 2.84. The first build compiles all of gotk4 and takes about 10 minutes, mostly one serial C compile of the GTK bindings. Later builds take about 5 seconds.
 
-Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on stdout. Keep the terminal visible: these lines show what the app saw.
+Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on stdout (`status:` lines echo the message on the left of the status bar). Keep the terminal visible: these lines show what the app saw.
 
 1. **Build and smoke test.**
    ```sh
@@ -11,7 +11,7 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
    go test . && go build -o gotk4-proto .
    ./gotk4-proto -smoke ~/Pictures          # any Folder with 3+ Entries
    ```
-   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`.
+   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`. With a child Folder in the start Folder, the smoke log also shows `open Folder`, `back`, `forward` and `up` steps; otherwise `navigation skipped`.
 
 2. **Make a scratch Folder.** Run `mkdir -p ~/pe-proto/{in,out}; touch ~/pe-proto/{a,b,c}.jpg; ./gotk4-proto ~/pe-proto`. Keep it out of `/tmp`: GIO refuses to trash on tmpfs ("system internal mounts").
 
@@ -39,10 +39,25 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
 10. **Trash.** Select an Entry and press Delete (or the Trash button).
     Pass: the Entry disappears from the list and shows up in Dolphin's `trash:/` with Restore available. Restore puts it back.
 
-11. **GVfs location.** Type `sftp://user@host/some/folder` (or `davs://host/path`) in the location bar and press Enter. Alternatively, start with that URI as the argument.
-    Pass: a GTK password dialog appears if the location is not mounted yet. Then the remote Folder lists, and sorting and double-click navigation work. Optionally, copy a File into it with Ctrl+C / Ctrl+V and trash a remote File (many sftp servers have no trash, which is reported in the status line).
+11. **GVfs location.** Press Ctrl+L, type `sftp://user@host/some/folder` (or `davs://host/path`) and press Enter. Alternatively, start with that URI as the argument.
+    Pass: a GTK password dialog appears if the location is not mounted yet. Then the remote Folder lists, the first breadcrumb shows `sftp://user@host`, and sorting and double-click navigation work. Optionally, copy a File into it with Ctrl+C / Ctrl+V and trash a remote File (many sftp servers have no trash, which is reported in the status line).
 
-12. **Look and feel (subjective).** Try fonts, dark mode (`GTK_THEME=Adwaita:dark ./gotk4-proto`), HiDPI scaling, and scrolling a Folder of 5,000+ Files.
+12. **Toolbar and history (ticket 21).** In `~/pe-proto`, double-click `in/`, then use the Back, Forward and Up toolbar buttons, then Alt+Left, Alt+Right, Alt+Up and Backspace.
+    Pass: Back and Forward are greyed out when there is no history in that direction, and Up is greyed out at `/`. Backspace and Alt+Up go to the parent. Each step updates the breadcrumbs and the window title.
+
+13. **Breadcrumbs and location field (ticket 21).** Click a middle breadcrumb (for example your home Folder's name). Then click the empty space to the right of the last breadcrumb, type a path and press Enter. Press Ctrl+L, then Escape.
+    Pass: the crumb click opens that Folder and Back returns. Clicking empty space or Ctrl+L shows an editable field with the current location, all selected so typing replaces it; Enter opens the typed path and returns to breadcrumbs, Escape returns without navigating, and clicking into the list also returns. Drag a File across the toolbar while the breadcrumbs show: the terminal shows no `gtk_drop_target_async` criticals.
+
+14. **Icons and opening Files (ticket 21).** Look at the Name column in a Folder with Photos, RAW files, text files, PDFs and Folders. Double-click a JPEG, then select a text File and press Enter.
+    Pass: each row shows an icon from your desktop icon theme (Breeze on KDE): a folder icon for Folders and a type icon for Files, as in Dolphin. The JPEG opens in your default image viewer and the text File in your default editor. A File type with no default application shows an error at the bottom left (or the desktop's "open with" chooser).
+
+15. **Status bar (ticket 21).** Open a large Folder (your home Folder), then select one File, then several Entries with Ctrl-click, then Ctrl-click the selected rows until none is selected.
+    Pass: the bottom right shows `N Entries, calculating…` until the background size scan ends, then `N Entries, <size>`. With a selection it shows `N selected, <size>`. Leaving a Folder before its scan ends and coming back later may show `—`. The text changes without freezing the window.
+
+16. **Row height and text (ticket 21).** Compare the rows with Dolphin.
+    Pass: rows have some padding above and below the text. Known: on KDE Plasma Wayland with a fractional scale (for example 115 %), GTK 4.18's default GPU renderer draws the top stroke of letters such as T, F, E and B faintly, so text can look cut off at the top. This is GTK, not the prototype: `GSK_RENDERER=cairo ./gotk4-proto` draws it crisply. Note whether this bothers you at your scale.
+
+17. **Look and feel (subjective).** Try fonts, dark mode (`GTK_THEME=Adwaita:dark ./gotk4-proto`), HiDPI scaling, and scrolling a Folder of 5,000+ Files.
     Pass: the window looks at home on your desktop and scrolling stays smooth.
 
 When you are done, record which steps passed in the ticket's Comments, tick the boxes, and choose between the two outcomes in the recommendation.

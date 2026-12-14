@@ -1,0 +1,229 @@
+package main
+
+import (
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+)
+
+// appCSS: cell padding keeps rows a comfortable height and gives the text
+// room above its ascent (see ticket 21 on clipped text); drop-row
+// highlights the Folder row under a drag.
+const appCSS = `
+columnview > listview > row > cell { padding: 3px 6px; }
+.drop-row { background-color: alpha(@theme_selected_bg_color, 0.35); }
+.crumb { padding-left: 6px; padding-right: 6px; }
+.crumb-current { font-weight: bold; }
+`
+
+func (a *app) build() {
+	a.win = gtk.NewApplicationWindow(a.gapp)
+	a.win.SetTitle("Photo Explorer — GTK4 prototype")
+	a.win.SetDefaultSize(1000, 650)
+
+	css := gtk.NewCSSProvider()
+	css.LoadFromData(appCSS)
+	gtk.StyleContextAddProviderForDisplay(a.win.Widget.Display(), css, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	box.Append(a.buildToolbar())
+	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
+	box.Append(a.buildDetail())
+	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
+	box.Append(a.buildStatusBar())
+	a.win.SetChild(box)
+	a.win.AddController(a.shortcuts())
+	a.win.Present()
+}
+
+func iconButton(icon, tooltip string, onClick func()) *gtk.Button {
+	b := gtk.NewButtonFromIconName(icon)
+	b.SetTooltipText(tooltip)
+	b.AddCSSClass("flat")
+	b.ConnectClicked(onClick)
+	return b
+}
+
+func (a *app) buildToolbar() gtk.Widgetter {
+	a.back = iconButton("go-previous-symbolic", "Back (Alt+Left)", a.goBack)
+	a.forward = iconButton("go-next-symbolic", "Forward (Alt+Right)", a.goForward)
+	a.up = iconButton("go-up-symbolic", "Up (Alt+Up, Backspace)", a.goUp)
+	for _, b := range []*gtk.Button{a.back, a.forward, a.up} {
+		b.SetSensitive(false)
+	}
+
+	bar := gtk.NewBox(gtk.OrientationHorizontal, 2)
+	bar.SetMarginTop(4)
+	bar.SetMarginBottom(4)
+	bar.SetMarginStart(4)
+	bar.SetMarginEnd(4)
+	bar.Append(a.back)
+	bar.Append(a.forward)
+	bar.Append(a.up)
+	bar.Append(a.buildLocationBar())
+	bar.Append(iconButton("view-refresh-symbolic", "Refresh (F5)", func() { a.run("refresh", a.explorer.Refresh) }))
+	bar.Append(gtk.NewSeparator(gtk.OrientationVertical))
+	bar.Append(iconButton("edit-copy-symbolic", "Copy (Ctrl+C)", func() { a.copySelection(false) }))
+	bar.Append(iconButton("edit-cut-symbolic", "Cut (Ctrl+X)", func() { a.copySelection(true) }))
+	bar.Append(iconButton("edit-paste-symbolic", "Paste (Ctrl+V)", a.paste))
+	bar.Append(iconButton("user-trash-symbolic", "Move to Trash (Delete)", a.trashSelection))
+	return bar
+}
+
+func (a *app) goBack()    { a.run("back", a.explorer.Back) }
+func (a *app) goForward() { a.run("forward", a.explorer.Forward) }
+func (a *app) goUp()      { a.run("up", a.explorer.Up) }
+
+// buildLocationBar is a stack of the breadcrumb buttons and an editable
+// location field. Only one is mapped at a time, so the field's text drop
+// target is not in the way during file drags.
+func (a *app) buildLocationBar() gtk.Widgetter {
+	a.crumbs = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	a.crumbs.SetHExpand(true)
+	a.crumbScroll = gtk.NewScrolledWindow()
+	a.crumbScroll.SetPolicy(gtk.PolicyExternal, gtk.PolicyNever)
+	a.crumbScroll.SetChild(a.crumbs)
+	a.crumbScroll.SetHExpand(true)
+	// A click on empty breadcrumb space edits the location. Crumb buttons
+	// claim their own clicks, and the pick check skips them anyway.
+	click := gtk.NewGestureClick()
+	click.ConnectReleased(func(_ int, x, y float64) {
+		picked := a.crumbScroll.Pick(x, y, gtk.PickDefault)
+		for picked != nil {
+			w := gtk.BaseWidget(picked)
+			if _, isButton := picked.(*gtk.Button); isButton {
+				return
+			}
+			if widgetID(w) == widgetID(a.crumbScroll) {
+				break
+			}
+			picked = w.Parent()
+		}
+		a.editLocation()
+	})
+	a.crumbScroll.AddController(click)
+
+	a.locEntry = gtk.NewEntry()
+	a.locEntry.SetHExpand(true)
+	a.locEntry.SetPlaceholderText("Path or URI (sftp://, smb://, davs://…)")
+	a.locEntry.ConnectActivate(func() {
+		text := a.locEntry.Text()
+		a.showCrumbs()
+		a.openLocation(text)
+	})
+	esc := gtk.NewEventControllerKey()
+	esc.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
+		if keyval == gdk.KEY_Escape {
+			a.showCrumbs()
+			return true
+		}
+		return false
+	})
+	a.locEntry.AddController(esc)
+	focus := gtk.NewEventControllerFocus()
+	focus.ConnectLeave(func() { glib.IdleAdd(a.showCrumbs) })
+	a.locEntry.AddController(focus)
+
+	a.locStack = gtk.NewStack()
+	a.locStack.SetHExpand(true)
+	a.locStack.AddNamed(a.crumbScroll, "crumbs")
+	a.locStack.AddNamed(a.locEntry, "entry")
+	a.locStack.SetVisibleChildName("crumbs")
+	return a.locStack
+}
+
+// editLocation swaps the breadcrumbs for the editable location field.
+func (a *app) editLocation() {
+	if a.explorer != nil {
+		a.locEntry.SetText(a.locationText())
+	}
+	a.locStack.SetVisibleChildName("entry")
+	a.locEntry.GrabFocus()
+}
+
+// showCrumbs returns from the location field to the breadcrumbs.
+func (a *app) showCrumbs() {
+	if a.locStack.VisibleChildName() == "crumbs" {
+		return
+	}
+	a.locStack.SetVisibleChildName("crumbs")
+	a.view.GrabFocus()
+}
+
+func (a *app) locationText() string {
+	folder := a.explorer.CurrentFolder()
+	if a.fs.root == "" {
+		return folder
+	}
+	return joinURI(a.fs.root, folder)
+}
+
+// refreshNavigation syncs the toolbar and breadcrumbs with core.
+func (a *app) refreshNavigation() {
+	a.back.SetSensitive(a.explorer.CanBack())
+	a.forward.SetSensitive(a.explorer.CanForward())
+	a.up.SetSensitive(a.explorer.CanUp())
+	a.win.SetTitle(a.locationText() + " — Photo Explorer")
+
+	for child := a.crumbs.FirstChild(); child != nil; child = a.crumbs.FirstChild() {
+		a.crumbs.Remove(child)
+	}
+	crumbs := crumbLabels(a.fs.root, a.explorer.Breadcrumbs())
+	for i, c := range crumbs {
+		if i > 0 && crumbs[i-1].Path != "/" {
+			sep := gtk.NewLabel("/")
+			sep.AddCSSClass("dim-label")
+			a.crumbs.Append(sep)
+		}
+		b := gtk.NewButtonWithLabel(c.Name)
+		b.AddCSSClass("flat")
+		b.AddCSSClass("crumb")
+		if i == len(crumbs)-1 {
+			b.AddCSSClass("crumb-current")
+		}
+		target := c.Path
+		b.ConnectClicked(func() { a.navigateTo(target) })
+		a.crumbs.Append(b)
+	}
+	// Keep the current Folder in view when the path is wider than the bar.
+	glib.IdleAdd(func() {
+		adj := a.crumbScroll.HAdjustment()
+		adj.SetValue(adj.Upper())
+	})
+}
+
+// shortcuts are window-wide. They run in the bubble phase, so a focused
+// location field keeps Backspace, Delete and Ctrl+C/X/V for its text.
+func (a *app) shortcuts() *gtk.EventControllerKey {
+	keys := gtk.NewEventControllerKey()
+	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+		ctrl := state&gdk.ControlMask != 0
+		alt := state&gdk.AltMask != 0
+		switch {
+		case alt && keyval == gdk.KEY_Left:
+			a.goBack()
+		case alt && keyval == gdk.KEY_Right:
+			a.goForward()
+		case alt && keyval == gdk.KEY_Up:
+			a.goUp()
+		case keyval == gdk.KEY_BackSpace:
+			a.goUp()
+		case ctrl && keyval == gdk.KEY_l:
+			a.editLocation()
+		case ctrl && keyval == gdk.KEY_c:
+			a.copySelection(false)
+		case ctrl && keyval == gdk.KEY_x:
+			a.copySelection(true)
+		case ctrl && keyval == gdk.KEY_v:
+			a.paste()
+		case keyval == gdk.KEY_Delete:
+			a.trashSelection()
+		case keyval == gdk.KEY_F5:
+			a.run("refresh", a.explorer.Refresh)
+		default:
+			return false
+		}
+		return true
+	})
+	return keys
+}

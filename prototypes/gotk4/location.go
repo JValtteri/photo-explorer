@@ -6,6 +6,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
 // splitLocation turns a command-line location into the root URI of a GIO
@@ -66,4 +68,14 @@ func uriToPath(root, uri string) (p string, ok bool) {
 		unescaped = "/"
 	}
 	return path.Clean(unescaped), true
+}
+
+// crumbLabels names the root breadcrumb after the mount for GVfs locations,
+// so "sftp://host" is shown rather than "/".
+func crumbLabels(root string, crumbs []core.Breadcrumb) []core.Breadcrumb {
+	out := append([]core.Breadcrumb(nil), crumbs...)
+	if root != "" && len(out) > 0 && out[0].Path == "/" {
+		out[0].Name = root
+	}
+	return out
 }
