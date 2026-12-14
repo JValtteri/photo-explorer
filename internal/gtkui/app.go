@@ -3,7 +3,8 @@
 // Folder path or a GVfs URI.
 //
 // Files: shell.go (window, toolbar, breadcrumbs, shortcuts), tree.go (the
-// folder tree), detail.go (the ColumnView, icons, activation),
+// folder tree), detail.go (the ColumnView, icons, activation), grid.go
+// (the grid view and the view toggle),
 // columns.go (profile columns, header sorting, column chooser, widths),
 // preview.go (the preview panel), prefs.go (the preferences window),
 // dnd.go (drag and drop), focus.go (Tab between panes, type-ahead),
@@ -69,6 +70,13 @@ type app struct {
 	roots   map[uintptr]*cell // by cell root widget, for drop hit-testing
 	icons   map[string]*gio.Icon
 	dropRow string // Folder row highlighted during a drag, or ""
+
+	// Grid view (grid.go).
+	views                  *gtk.Stack // viewList or viewGrid
+	grid                   *gtk.GridView
+	gridScroll             *gtk.ScrolledWindow
+	tiles                  map[uintptr]*tile // by list item
+	listToggle, gridToggle *gtk.ToggleButton
 
 	// Columns (columns.go).
 	config         core.Configuration

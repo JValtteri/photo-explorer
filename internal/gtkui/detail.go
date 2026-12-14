@@ -275,13 +275,18 @@ func (a *app) showRows(entries []core.Entry) {
 				a.bindCell(c)
 			}
 		}
+		for _, t := range a.tiles {
+			if t.path != "" {
+				a.bindTile(t)
+			}
+		}
 		return
 	}
 	selected := map[string]bool{}
 	for _, p := range a.selectedPaths() {
 		selected[p] = true
 	}
-	vadj := a.scroll.VAdjustment()
+	vadj := a.listScroll().VAdjustment()
 	scrollTo := 0.0
 	if samePlace {
 		scrollTo = vadj.Value()
@@ -317,13 +322,14 @@ func (a *app) dropListFocus() bool {
 	return true
 }
 
-// listHasFocus reports whether the keyboard focus is in the list view.
+// listHasFocus reports whether the keyboard focus is in the shown view.
 func (a *app) listHasFocus() bool {
 	focus := a.win.Focus()
 	if focus == nil {
 		return false
 	}
-	return widgetID(focus) == widgetID(a.view) || gtk.BaseWidget(focus).IsAncestor(a.view)
+	view := a.listView()
+	return widgetID(focus) == widgetID(view) || gtk.BaseWidget(focus).IsAncestor(view)
 }
 
 // focusEmptyList gives the focus dropListFocus cleared back to the list
@@ -332,6 +338,6 @@ func (a *app) listHasFocus() bool {
 // meanwhile keeps it.
 func (a *app) focusEmptyList() {
 	if a.win.Focus() == nil {
-		a.view.GrabFocus()
+		a.focusList()
 	}
 }

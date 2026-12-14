@@ -1,0 +1,183 @@
+package gtkui
+
+import (
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+)
+
+// The grid view (ticket 44) is a GtkGridView on the detail list's model and
+// selection, so the two views always agree on order and selection. Only one
+// is shown at a time; a stack swaps them and the choice holds for the
+// session. Tiles show the Entry's icon and Name.
+
+const (
+	viewList = "list"
+	viewGrid = "grid"
+)
+
+// gridIconSize is the tile icon size in pixels.
+const gridIconSize = 64
+
+// tile is one bound grid item.
+type tile struct {
+	root  *gtk.Box
+	icon  *gtk.Image
+	label *gtk.Label
+	path  string
+}
+
+// buildViews stacks the detail list (its scrolled window) and the grid.
+func (a *app) buildViews(list gtk.Widgetter) gtk.Widgetter {
+	a.tiles = map[uintptr]*tile{}
+	a.grid = gtk.NewGridView(nil, &a.tileFactory().ListItemFactory)
+	a.grid.SetMaxColumns(64)
+	a.grid.SetEnableRubberband(true)
+	a.grid.ConnectActivate(a.activate)
+	a.grid.AddController(a.listKeys())
+	a.gridScroll = gtk.NewScrolledWindow()
+	a.gridScroll.SetVExpand(true)
+	a.gridScroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	a.gridScroll.SetChild(a.grid)
+
+	a.views = gtk.NewStack()
+	a.views.SetVExpand(true)
+	a.views.AddNamed(list, viewList)
+	a.views.AddNamed(a.gridScroll, viewGrid)
+	a.views.SetVisibleChildName(viewList)
+	return a.views
+}
+
+// buildViewToggle is the toolbar's pair of view buttons.
+func (a *app) buildViewToggle() gtk.Widgetter {
+	a.listToggle = gtk.NewToggleButton()
+	a.listToggle.SetIconName("view-list-symbolic")
+	a.listToggle.SetTooltipText("Details (Ctrl+1)")
+	a.listToggle.AddCSSClass("flat")
+	a.listToggle.SetActive(true)
+	a.gridToggle = gtk.NewToggleButton()
+	a.gridToggle.SetIconName("view-grid-symbolic")
+	a.gridToggle.SetTooltipText("Thumbnails (Ctrl+2)")
+	a.gridToggle.AddCSSClass("flat")
+	a.gridToggle.SetGroup(a.listToggle)
+	a.listToggle.ConnectToggled(func() {
+		if a.listToggle.Active() {
+			a.setGridView(false)
+		}
+	})
+	a.gridToggle.ConnectToggled(func() {
+		if a.gridToggle.Active() {
+			a.setGridView(true)
+		}
+	})
+	box := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	box.AddCSSClass("linked")
+	box.Append(a.listToggle)
+	box.Append(a.gridToggle)
+	return box
+}
+
+func (a *app) gridShown() bool { return a.views.VisibleChildName() == viewGrid }
+
+// setGridView shows the grid or the detail list. The grid has the shared
+// model only while it is shown, so a hidden grid binds no tiles. The
+// keyboard focus follows when it was in the old view, and the first
+// selected Entry is scrolled into view.
+func (a *app) setGridView(grid bool) {
+	if grid == a.gridShown() {
+		return
+	}
+	hadFocus := a.listHasFocus()
+	a.closePrompt() // parented to the view being hidden
+	if grid {
+		a.grid.SetModel(a.sel)
+		a.views.SetVisibleChildName(viewGrid)
+	} else {
+		a.views.SetVisibleChildName(viewList)
+		a.grid.SetModel(nil)
+	}
+	a.gridToggle.SetActive(grid)
+	a.listToggle.SetActive(!grid)
+	if bits := a.sel.Selection(); bits.Size() > 0 {
+		flags := gtk.ListScrollNone
+		if hadFocus {
+			flags = gtk.ListScrollFocus
+		}
+		a.scrollToRow(bits.Minimum(), flags)
+	}
+	if hadFocus {
+		a.focusList()
+	}
+}
+
+// listView is the shown view of the listing: the ColumnView or the grid.
+func (a *app) listView() *gtk.Widget {
+	if a.gridShown() {
+		return gtk.BaseWidget(a.grid)
+	}
+	return gtk.BaseWidget(a.view)
+}
+
+// listScroll is the scrolled window of the shown view.
+func (a *app) listScroll() *gtk.ScrolledWindow {
+	if a.gridShown() {
+		return a.gridScroll
+	}
+	return a.scroll
+}
+
+// focusList gives the keyboard focus to the shown view.
+func (a *app) focusList() bool { return a.listView().GrabFocus() }
+
+// scrollToRow scrolls the shown view to pos.
+func (a *app) scrollToRow(pos uint, flags gtk.ListScrollFlags) {
+	if a.gridShown() {
+		a.grid.ScrollTo(pos, flags, nil)
+		return
+	}
+	a.view.ScrollTo(pos, nil, flags, nil)
+}
+
+func (a *app) tileFactory() *gtk.SignalListItemFactory {
+	f := gtk.NewSignalListItemFactory()
+	f.ConnectSetup(func(obj *coreglib.Object) {
+		li := obj.Cast().(listCell)
+		t := &tile{root: gtk.NewBox(gtk.OrientationVertical, 4), icon: gtk.NewImage(), label: gtk.NewLabel("")}
+		t.icon.SetPixelSize(gridIconSize)
+		t.label.SetWrap(true)
+		t.label.SetWrapMode(2) // PANGO_WRAP_WORD_CHAR
+		t.label.SetLines(2)
+		t.label.SetEllipsize(3) // PANGO_ELLIPSIZE_END
+		t.label.SetJustify(gtk.JustifyCenter)
+		t.label.SetWidthChars(12)
+		t.label.SetMaxWidthChars(12)
+		t.root.Append(t.icon)
+		t.root.Append(t.label)
+		t.root.AddCSSClass("tile")
+		a.tiles[obj.Native()] = t
+		li.SetChild(t.root)
+	})
+	f.ConnectBind(func(obj *coreglib.Object) {
+		li := obj.Cast().(listCell)
+		t := a.tiles[obj.Native()]
+		t.path = li.Item().Cast().(*gtk.StringObject).String()
+		a.bindTile(t)
+	})
+	f.ConnectUnbind(func(obj *coreglib.Object) {
+		if t, ok := a.tiles[obj.Native()]; ok {
+			t.path = ""
+		}
+	})
+	f.ConnectTeardown(func(obj *coreglib.Object) { delete(a.tiles, obj.Native()) })
+	return f
+}
+
+// bindTile shows the tile's Entry.
+func (a *app) bindTile(t *tile) {
+	e, ok := a.byPath[t.path]
+	if !ok {
+		t.path = ""
+	}
+	t.label.SetText(e.Name)
+	t.root.SetTooltipText(e.Name)
+	t.icon.SetFromGIcon(a.entryIcon(e))
+}

@@ -45,7 +45,7 @@ func (a *app) build() {
 	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
 	a.paned = gtk.NewPaned(gtk.OrientationHorizontal)
 	a.paned.SetStartChild(a.buildTree())
-	a.paned.SetEndChild(a.buildPreview(a.buildDetail()))
+	a.paned.SetEndChild(a.buildPreview(a.buildViews(a.buildDetail())))
 	a.paned.SetResizeStartChild(false)
 	a.paned.SetShrinkStartChild(false)
 	a.paned.SetPosition(a.treeWidth)
@@ -113,6 +113,7 @@ func (a *app) buildToolbar() gtk.Widgetter {
 	bar.Append(actionButton("edit-paste-symbolic", "Paste (Ctrl+V)", "paste"))
 	bar.Append(actionButton("user-trash-symbolic", "Move to Trash (Delete)", "trash"))
 	bar.Append(gtk.NewSeparator(gtk.OrientationVertical))
+	bar.Append(a.buildViewToggle())
 	bar.Append(a.buildPreviewToggle())
 	bar.Append(a.buildMainMenu())
 	return bar
@@ -275,7 +276,7 @@ func (a *app) showCrumbs() {
 		return
 	}
 	a.locStack.SetVisibleChildName("crumbs")
-	a.view.GrabFocus()
+	a.focusList()
 }
 
 func (a *app) locationText() string {
@@ -363,6 +364,10 @@ func (a *app) onKey(keyval uint, state gdk.ModifierType) bool {
 		a.activateAction("new-file")
 	case ctrl && keyval == gdk.KEY_comma:
 		a.openPreferences()
+	case ctrl && !shift && !alt && (keyval == gdk.KEY_1 || keyval == gdk.KEY_KP_1):
+		a.setGridView(false)
+	case ctrl && !shift && !alt && (keyval == gdk.KEY_2 || keyval == gdk.KEY_KP_2):
+		a.setGridView(true)
 	case ctrl && keyval == gdk.KEY_l:
 		a.editLocation()
 	case ctrl && keyval == gdk.KEY_a:

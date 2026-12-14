@@ -229,7 +229,7 @@ func (a *app) selectAndReveal(paths []string) {
 		}
 	}
 	if first >= 0 {
-		a.view.ScrollTo(uint(first), nil, gtk.ListScrollFocus, nil)
+		a.scrollToRow(uint(first), gtk.ListScrollFocus)
 	}
 }
 
@@ -266,7 +266,7 @@ func (a *app) operate(what string, action func(context.Context) ([]core.Entry, e
 				a.setStatus(done)
 			}
 			if a.ops.prompt == nil || !a.ops.prompt.pop.Visible() {
-				a.view.GrabFocus()
+				a.focusList()
 			}
 			if hook := a.ops.afterOp; hook != nil {
 				a.ops.afterOp = nil
@@ -320,6 +320,9 @@ func (a *app) newEntryRect() gdk.Rectangle {
 	if a.ops.menuAt != nil {
 		return *a.ops.menuAt
 	}
+	if a.gridShown() {
+		return gdk.NewRectangle(24, 4, 1, 1)
+	}
 	header := gtk.BaseWidget(a.view.FirstChild())
 	return gdk.NewRectangle(24, header.Height()+4, 1, 1)
 }
@@ -352,9 +355,20 @@ func stemLength(e core.Entry) int {
 	return len([]rune(e.Name[:i]))
 }
 
-// nameCellRect is the Name cell of p in ColumnView coordinates, scrolled
-// into view first if needed.
+// nameCellRect is the Name cell (or the grid tile) of p in the shown
+// view's coordinates, when it is in view.
 func (a *app) nameCellRect(p string) gdk.Rectangle {
+	if a.gridShown() {
+		for _, t := range a.tiles {
+			if t.path != p || !t.root.Mapped() {
+				continue
+			}
+			if x, y, ok := t.root.TranslateCoordinates(a.grid, 0, 0); ok && y >= 0 && y < float64(a.grid.Height()) {
+				return gdk.NewRectangle(int(x), int(y), t.root.Width(), t.root.Height())
+			}
+		}
+		return a.newEntryRect()
+	}
 	for _, c := range a.cells {
 		if c.path != p || c.field != core.NameField || !gtk.BaseWidget(c.root).Mapped() {
 			continue
@@ -395,14 +409,14 @@ func (a *app) promptName(title, initial string, selectTo int, at gdk.Rectangle, 
 	box.Append(p.title)
 	box.Append(row)
 	p.pop.SetChild(box)
-	p.pop.SetParent(a.view)
+	p.pop.SetParent(a.listView())
 	p.pop.SetPointingTo(&at)
 	p.pop.SetPosition(gtk.PosBottom)
 	p.pop.ConnectClosed(func() {
 		glib.IdleAdd(func() {
 			if a.ops.prompt == p {
 				a.closePrompt()
-				a.view.GrabFocus()
+				a.focusList()
 			}
 		})
 	})

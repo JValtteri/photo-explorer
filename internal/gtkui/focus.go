@@ -51,7 +51,7 @@ type pane struct {
 func (a *app) panes() []pane {
 	return []pane{
 		{a.treeScroll, a.treeScroll.Visible, a.treeView.GrabFocus},
-		{a.scroll, func() bool { return true }, a.view.GrabFocus},
+		{a.views, func() bool { return true }, a.focusList},
 		{a.pv.box, a.pv.box.Visible, a.focusPreviewPane},
 	}
 }
@@ -146,7 +146,7 @@ func (a *app) typeAhead(r rune, now time.Time) bool {
 	if i < 0 {
 		return true // keep the key: no match is not a reason to act on it
 	}
-	a.view.ScrollTo(uint(i), nil, gtk.ListScrollFocus|gtk.ListScrollSelect, nil)
+	a.scrollToRow(uint(i), gtk.ListScrollFocus|gtk.ListScrollSelect)
 	return true
 }
 
