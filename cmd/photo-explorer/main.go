@@ -1,66 +1,20 @@
-// Command photo-explorer launches the single-window detail view.
+// Command photo-explorer launches the GTK4 Photo Explorer window.
 package main
 
 import (
-	"context"
 	"flag"
-	"log"
+	"os"
 
-	"fyne.io/fyne/v2"
-
-	"github.com/jvaltteri/photo-explorer/internal/adapters/config"
-	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
-	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
-	"github.com/jvaltteri/photo-explorer/internal/adapters/preview"
-	"github.com/jvaltteri/photo-explorer/internal/adapters/preview/raw"
-	"github.com/jvaltteri/photo-explorer/internal/core"
-	"github.com/jvaltteri/photo-explorer/internal/ui"
+	"github.com/jvaltteri/photo-explorer/internal/gtkui"
 )
 
 func main() {
-	startFolder := flag.String("folder", "", "start Folder (overrides the saved preference)")
+	folder := flag.String("folder", "", "start Folder or GVfs URI (overrides the positional argument)")
+	smoke := flag.Bool("smoke", false, "run automated checks against the live window, then quit")
 	flag.Parse()
-
-	// Fyne widgets need a current app before any renderer is created. NewShell
-	// builds widgets that force renderer creation while sizing them.
-	application := newApp()
-
-	ctx := context.Background()
-
-	// One Configuration adapter serves the start Folder, detail profiles,
-	// widths, sort and preview panel state. Four background readers keep the
-	// UI responsive on large Folders.
-	configStore := config.NewXDG()
-	files := localfs.New()
-	explorer, err := core.NewExplorer(ctx, files,
-		core.WithConfiguration(configStore),
-		core.WithMetadataReader(metadata.New(files)),
-		core.WithMetadataWorkers(4),
-	)
-	if err != nil {
-		log.Fatalf("configure explorer: %v", err)
+	start := flag.Arg(0)
+	if *folder != "" {
+		start = *folder
 	}
-	folder := explorer.Preferences().StartFolder
-	if *startFolder != "" {
-		folder = *startFolder
-	}
-
-	// Embedded JPEGs stay the default preview; the explicit Develop RAW action
-	// reaches the LibRaw developer through preview.WithDeveloper.
-	panel := core.NewPreviewPanel(preview.New(files, preview.WithDeveloper(raw.New(files))), configStore)
-	shell, err := ui.NewShell(ctx, explorer, folder, ui.WithPreviewPanel(panel))
-	if err != nil {
-		log.Fatalf("open start Folder %q: %v", folder, err)
-	}
-
-	window := application.NewWindow("Photo Explorer — " + folder)
-	window.SetContent(shell.CanvasObject())
-	shell.AttachWindow(window)
-	window.Resize(fyne.NewSize(900, 600))
-	window.SetOnClosed(func() {
-		if err := panel.Save(ctx); err != nil {
-			log.Printf("save preview panel state: %v", err)
-		}
-	})
-	run(application, window, explorer)
+	os.Exit(gtkui.Run(gtkui.Options{Start: start, Smoke: *smoke}))
 }

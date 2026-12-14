@@ -103,7 +103,7 @@ case "$libraw_link" in
     ;;
 esac
 
-go build ${tags:+-tags "$tags"} -o "$stage/photo-explorer" ./cmd/photo-explorer
+go build ${tags:+-tags "$tags"} -o "$stage/photo-explorer" ./cmd/photo-explorer-fyne
 
 if [[ "$libraw_link" == static ]]; then
   needed="$(readelf -d "$stage/photo-explorer" | awk '/\(NEEDED\)/ { print $NF }')"

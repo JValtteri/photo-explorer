@@ -27,16 +27,25 @@ action backed by LibRaw.
   API (open a buffer, unpack, output options, process, bitmap, metadata).
 - `internal/adapters/preview/raw` — on-demand LibRaw development with camera
   white balance, camera colour matrix, sRGB, camera orientation and half size.
-- `internal/ui` — Fyne detail view and preview panel; reads **Entries** only
-  through core.
-- `cmd/photo-explorer` — wiring and driver selection. The `fyne` build tag and
-  the packaging script produce the installable windowed app. Without that tag
-  the binary uses a headless software driver for local smoke tests only.
+- `internal/gtkui` — the GTK4 UI (gotk4): window, folder tree, detail view,
+  preview panel, preferences window and a GIO `FileSystem` adapter.
+- `cmd/photo-explorer` — launches the GTK4 UI: `photo-explorer [-folder F] [F]`,
+  `-smoke` runs automated checks against the live window (see
+  `docs/MANUAL-CHECKS.md`).
+- `internal/ui`, `cmd/photo-explorer-fyne` — the old Fyne UI, kept until
+  ticket 34 removes it. The `fyne` build tag and the packaging script produce
+  its windowed app; without that tag it uses a headless software driver for
+  local smoke tests only.
 
 ## Commands
 
+The GTK4 UI needs `libgtk-4-dev`. gotk4 v0.3.1 asks pkg-config for
+`gobject-introspection-1.0`; `build/pkgconfig/` shims it, so prefix builds
+with `PKG_CONFIG_PATH=$PWD/build/pkgconfig` (or install
+`libgirepository1.0-dev`). The first build compiles gotk4 for about 10 minutes.
+
 ```sh
-go test ./...                         # core, adapters and XDG config tests
+go test ./...                         # core, adapters, GTK4 UI and XDG config tests
 go build ./...                        # headless driver, real LibRaw developer
 go build -tags ci ./...               # headless compile without GL/X11/LibRaw headers
 go vet ./...
@@ -56,14 +65,14 @@ embedded previews still work and no native LibRaw headers are needed.
 Development builds (`go build`, `go test`) link the system LibRaw dynamically.
 Release packages link it statically; see Packaging.
 
-A desktop build needs Fyne's native headers (`libgl1-mesa-dev`,
+A Fyne desktop build needs Fyne's native headers (`libgl1-mesa-dev`,
 `libegl1-mesa-dev`, `xorg-dev`, `libwayland-dev`, `libxkbcommon-dev` and
 `wayland-protocols` on Debian/Ubuntu; X11-only builds additionally need
 `-tags x11`):
 
 ```sh
-go build -tags fyne -o photo-explorer ./cmd/photo-explorer
-./photo-explorer -folder /path/to/folder
+go build -tags fyne -o photo-explorer-fyne ./cmd/photo-explorer-fyne
+./photo-explorer-fyne -folder /path/to/folder
 ```
 
 If those libraries are unavailable, use the documented headless fallback. It
@@ -71,7 +80,7 @@ constructs the same Fyne shell with the software driver, prints the listed
 **Entries**, and exits without opening a window:
 
 ```sh
-go run ./cmd/photo-explorer -folder internal/adapters/localfs/testdata/fixture
+go run ./cmd/photo-explorer-fyne -folder internal/adapters/localfs/testdata/fixture
 ```
 
 Expected output starts with the **Folder** `sub`, followed by the fixture
