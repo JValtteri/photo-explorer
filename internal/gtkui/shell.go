@@ -1,7 +1,11 @@
 package gtkui
 
 import (
+	"context"
 	"log"
+	"path"
+	"strings"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -171,15 +175,11 @@ func (a *app) buildLocationBar() gtk.Widgetter {
 		a.showCrumbs()
 		a.openLocation(text)
 	})
-	esc := gtk.NewEventControllerKey()
-	esc.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
-		if keyval == gdk.KEY_Escape {
-			a.showCrumbs()
-			return true
-		}
-		return false
+	keys := gtk.NewEventControllerKey()
+	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+		return a.locationKey(keyval, state)
 	})
-	a.locEntry.AddController(esc)
+	a.locEntry.AddController(keys)
 	focus := gtk.NewEventControllerFocus()
 	focus.ConnectLeave(func() { glib.IdleAdd(a.showCrumbs) })
 	a.locEntry.AddController(focus)
@@ -190,6 +190,74 @@ func (a *app) buildLocationBar() gtk.Widgetter {
 	a.locStack.AddNamed(a.locEntry, "entry")
 	a.locStack.SetVisibleChildName("crumbs")
 	return a.locStack
+}
+
+// locationKey handles Escape and Tab in the location field. Tab completes
+// the path (ticket 42) instead of moving the focus on; Shift+Tab still
+// leaves the field.
+func (a *app) locationKey(keyval uint, state gdk.ModifierType) bool {
+	switch {
+	case keyval == gdk.KEY_Escape:
+		a.showCrumbs()
+		return true
+	case keyval == gdk.KEY_Tab && state&(gdk.ShiftMask|gdk.ControlMask|gdk.AltMask) == 0:
+		a.completeLocationEntry(nil)
+		return true
+	}
+	return false
+}
+
+// completeLocationEntry Tab-completes the location field from the Folders
+// listed through a gioFS for the typed Folder, so GIO URIs on a mounted
+// location complete the same way as local paths. The listing runs off the
+// main loop; the result is dropped if the text changed meanwhile. A Tab
+// that cannot complete further lists the candidates in the status bar.
+// done, if set, runs after the field is updated.
+func (a *app) completeLocationEntry(done func()) {
+	text := a.locEntry.Text()
+	finish := func() {
+		if done != nil {
+			done()
+		}
+	}
+	apply := func(folders []string) {
+		completed, matches := completeLocation(text, folders)
+		if a.locEntry.Text() != text || a.locStack.VisibleChildName() != "entry" {
+			finish()
+			return
+		}
+		if completed != text {
+			a.locEntry.SetText(completed)
+			a.locEntry.SetPosition(-1)
+		} else if len(matches) > 1 {
+			a.setFileStatus(strings.Join(matches, " "))
+		}
+		finish()
+	}
+	dir, _, ok := splitCompletion(text)
+	if !ok {
+		apply(nil)
+		return
+	}
+	root, p, err := splitLocation(dir)
+	if err != nil {
+		apply(nil)
+		return
+	}
+	fs := &gioFS{root: root}
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
+		defer cancel()
+		infos, _ := fs.List(ctx, p)
+		var folders []string
+		for _, info := range infos {
+			if info.IsFolder {
+				// Path, not the display Name, so the text stays a real path.
+				folders = append(folders, path.Base(info.Path))
+			}
+		}
+		glib.IdleAdd(func() { apply(folders) })
+	}()
 }
 
 // editLocation swaps the breadcrumbs for the editable location field.

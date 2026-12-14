@@ -186,3 +186,46 @@ func TestOneLineFoldsMessages(t *testing.T) {
 		t.Errorf("oneLine = %q", got)
 	}
 }
+
+func TestSplitLocationHome(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	for in, want := range map[string]string{"~": "/home/u", "~/Pictures/": "/home/u/Pictures"} {
+		if root, p, err := splitLocation(in); err != nil || root != "" || p != want {
+			t.Errorf("splitLocation(%q) = %q, %q, %v; want %q", in, root, p, err, want)
+		}
+	}
+}
+
+func TestCompleteLocation(t *testing.T) {
+	folders := []string{"Pictures", "Photos", "Public", ".photos", ".config", "My Photos", "Älbum", "Ältere"}
+	cases := []struct {
+		in, want string
+		matches  []string
+	}{
+		{"/home/u/Pi", "/home/u/Pictures/", []string{"Pictures"}},
+		{"/home/u/P", "/home/u/P", []string{"Photos", "Pictures", "Public"}},
+		{"/home/u/Ph", "/home/u/Photos/", []string{"Photos"}},
+		{"~/Pu", "~/Public/", []string{"Public"}},
+		{"~", "~/", nil},
+		{"/home/u/.p", "/home/u/.photos/", []string{".photos"}},
+		{"/home/u/.", "/home/u/.", []string{".config", ".photos"}},
+		{"/home/u/", "/home/u/", []string{"My Photos", "Photos", "Pictures", "Public", "Älbum", "Ältere"}},
+		{"/home/u/Äl", "/home/u/Äl", []string{"Älbum", "Ältere"}},
+		{"/home/u/x", "/home/u/x", nil},
+		{"Pi", "Pi", nil},
+		{"sftp://host/srv/My", "sftp://host/srv/My%20Photos/", []string{"My%20Photos"}},
+		{"sftp://ho", "sftp://ho", nil},
+	}
+	for _, c := range cases {
+		got, matches := completeLocation(c.in, folders)
+		if got != c.want || !slices.Equal(matches, c.matches) {
+			t.Errorf("completeLocation(%q) = %q, %q; want %q, %q", c.in, got, matches, c.want, c.matches)
+		}
+	}
+	if got := commonPrefix("Älbum", "Ältere"); got != "Äl" {
+		t.Errorf("commonPrefix = %q", got)
+	}
+	if got := commonPrefix("ä", "å"); got != "" {
+		t.Errorf("commonPrefix split a rune: %q", got)
+	}
+}

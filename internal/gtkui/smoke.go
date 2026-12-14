@@ -124,7 +124,9 @@ func (a *app) runSmoke() {
 						a.smokePreview(fail, func() {
 							a.smokePrefs(fail, func() {
 								a.smokePolish(fail, func() {
-									a.smokeStatus(fail, func() { a.smokeOps(fail, func() { a.smokeLocationSwitch(fail, a.smokeFinish) }) })
+									a.smokeStatus(fail, func() {
+										a.smokeOps(fail, func() { a.smokeLocationTab(fail, func() { a.smokeLocationSwitch(fail, a.smokeFinish) }) })
+									})
 								})
 							})
 						})
