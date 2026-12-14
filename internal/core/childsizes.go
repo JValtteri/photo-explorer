@@ -24,23 +24,35 @@ type FolderSizesUpdate struct {
 	Changed []string
 }
 
+// childSize is one child Folder's size. A child Folder that cannot be
+// listed or is on another filesystem is FolderSizeCancelled ("—") and, like
+// du -sx, left out of the Folder's total.
 type childSize struct {
 	state FolderSizeState
 	size  int64
 }
 
-// childSizeGroup measures the child Folders of one Folder. It outlives the
-// listing: it stays while the Folder is shown and for the grace period
-// after the user leaves it, so returning in time keeps finished sizes and
-// continues the rest.
+// childSizeGroup measures the child Folders of one Folder, and so its
+// Folder Size: the Files listed in it plus its child Folders' sizes, each
+// subtree walked once. It outlives the listing: it stays while the Folder
+// is shown and for the grace period after the user leaves it, so returning
+// in time keeps finished sizes and continues the rest. A group whose grace
+// period ran out while still measuring is cancelled but kept, so the
+// Folder's total reads "—" until it is shown again and measured anew. A
+// finished group is kept, as is its total.
 type childSizeGroup struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	away    Timer
-	awayGen uint64
-	sizes   map[string]childSize
-	queue   []FileInfo
-	running int
+	ctx       context.Context
+	cancel    context.CancelFunc
+	cancelled bool
+	away      Timer
+	awayGen   uint64
+	sizes     map[string]childSize
+	// children are the Paths of the measured child Folders in the latest
+	// listing, and files the sum of its File sizes, symbolic links left out.
+	children []string
+	files    int64
+	queue    []FileInfo
+	running  int
 	// filesystem is the measured Folder's own filesystem, read once by
 	// the first worker, so child Folders mounted from elsewhere are skipped.
 	statOnce   sync.Once
@@ -70,15 +82,15 @@ func (e *Explorer) OnFolderSizesChanged(listener func(FolderSizesUpdate)) func()
 // applyChildSizesLocked runs inside a successful listing, before its Entries
 // are returned. It gives the Folder left behind its grace period, marks the
 // shown Folder's child Folders with their known size or as calculating, and
-// queues the unknown ones. Like the Folder Size scan, it does not measure
-// symbolic links: they keep their listed size.
+// queues the unknown ones. Symbolic links are not followed: a linked child
+// Folder has no size, and a linked File is not counted in the total.
 func (e *Explorer) applyChildSizesLocked(ctx context.Context, oldFolder string, infos []FileInfo) {
 	folder := e.folder
 	if oldFolder != "" && oldFolder != folder {
 		e.scheduleChildSizesAwayLocked(oldFolder)
 	}
 	group, ok := e.childSizes[folder]
-	if !ok {
+	if !ok || group.cancelled {
 		groupCtx, cancel := context.WithCancel(ctx)
 		group = &childSizeGroup{ctx: groupCtx, cancel: cancel, sizes: make(map[string]childSize)}
 		e.childSizes[folder] = group
@@ -89,15 +101,25 @@ func (e *Explorer) applyChildSizesLocked(ctx context.Context, oldFolder string, 
 	}
 	group.awayGen++
 	byPath := make(map[string]FileInfo, len(infos))
+	group.files = 0
 	for _, info := range infos {
 		byPath[info.Path] = info
+		if !info.IsFolder && !info.IsSymlink {
+			group.files += info.Size
+		}
 	}
+	group.children = group.children[:0]
 	for i := range e.entries {
 		entry := &e.entries[i]
-		info := byPath[entry.Path]
-		if entry.Kind != FolderKind || info.IsSymlink {
+		if entry.Kind != FolderKind {
 			continue
 		}
+		info := byPath[entry.Path]
+		if info.IsSymlink {
+			setFolderSize(entry, childSize{state: FolderSizeLink})
+			continue
+		}
+		group.children = append(group.children, entry.Path)
 		known, ok := group.sizes[entry.Path]
 		if !ok {
 			known = childSize{state: FolderSizeCalculating}
@@ -114,7 +136,8 @@ func (e *Explorer) applyChildSizesLocked(ctx context.Context, oldFolder string, 
 }
 
 // setFolderSize shows a child Folder's measured size on its Entry. The
-// Entry's own Size stays the listed size, so selection totals are unchanged.
+// Entry's own Size stays the listed size; selection totals read the
+// measured one from its Metadata.
 func setFolderSize(entry *Entry, known childSize) {
 	entry.Metadata.FolderSize = known.state
 	entry.Metadata.Size = known.size
@@ -123,7 +146,7 @@ func setFolderSize(entry *Entry, known childSize) {
 
 func (e *Explorer) scheduleChildSizesAwayLocked(folder string) {
 	group, ok := e.childSizes[folder]
-	if !ok || group.away != nil {
+	if !ok || group.cancelled || group.away != nil || group.totalLocked().state != FolderSizeCalculating {
 		return
 	}
 	group.awayGen++
@@ -132,15 +155,43 @@ func (e *Explorer) scheduleChildSizesAwayLocked(folder string) {
 }
 
 // dropChildSizes ends a left Folder's child scans once its grace period has
-// passed. Its sizes are forgotten, so showing it again measures them anew.
+// passed. Its total then reads "—", and showing it again measures its child
+// Folders anew.
 func (e *Explorer) dropChildSizes(folder string, group *childSizeGroup, generation uint64) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.childSizes[folder] != group || group.awayGen != generation || e.folder == folder {
+	if e.childSizes[folder] != group || group.awayGen != generation || e.folder == folder || group.cancelled {
+		e.mu.Unlock()
 		return
 	}
-	delete(e.childSizes, folder)
+	group.away = nil
+	if group.totalLocked().state != FolderSizeCalculating {
+		e.mu.Unlock()
+		return
+	}
+	group.cancelled = true
 	group.cancel()
+	e.mu.Unlock()
+	e.publishStatusFor(folder)
+}
+
+// totalLocked derives the Folder's own size from its Files and the sizes of
+// its child Folders: calculating while any child is, and "—" once the
+// measurement was cancelled.
+func (group *childSizeGroup) totalLocked() childSize {
+	if group.cancelled {
+		return childSize{state: FolderSizeCancelled}
+	}
+	total := childSize{state: FolderSizeReady, size: group.files}
+	for _, child := range group.children {
+		known := group.sizes[child]
+		switch {
+		case known.state == FolderSizeCalculating:
+			return childSize{state: FolderSizeCalculating}
+		case known.state == FolderSizeReady:
+			total.size += known.size
+		}
+	}
+	return total
 }
 
 // measureChildren is one worker of a group: it measures queued child
@@ -148,7 +199,7 @@ func (e *Explorer) dropChildSizes(folder string, group *childSizeGroup, generati
 func (e *Explorer) measureChildren(folder string, group *childSizeGroup) {
 	for {
 		e.mu.Lock()
-		if e.childSizes[folder] != group || len(group.queue) == 0 {
+		if e.childSizes[folder] != group || group.cancelled || len(group.queue) == 0 {
 			group.running--
 			e.mu.Unlock()
 			return
@@ -169,13 +220,15 @@ func (e *Explorer) measureChildren(folder string, group *childSizeGroup) {
 			// which the Folder Size scan also skips.
 			known = childSize{state: FolderSizeCancelled}
 		} else if size, err := folderSize(group.ctx, e.files, path.Clean(child)); err != nil {
+			// Unreadable child Folders are skipped like du -sx does; a
+			// cancelled group is dropped below.
 			known = childSize{state: FolderSizeCancelled}
 		} else {
 			known = childSize{state: FolderSizeReady, size: size}
 		}
 
 		e.mu.Lock()
-		if e.childSizes[folder] != group {
+		if e.childSizes[folder] != group || group.cancelled {
 			group.running--
 			e.mu.Unlock()
 			return
@@ -194,7 +247,7 @@ func (e *Explorer) measureChildren(folder string, group *childSizeGroup) {
 // publishChildSizes merges the group's measured sizes into the current
 // Entries and notifies listeners, in batches, until nothing is pending.
 // Sizes measured while the Folder is not shown are kept in the group and
-// applied when it is shown again.
+// applied when it is shown again. Status listeners hear of the new totals.
 func (e *Explorer) publishChildSizes(folder string, group *childSizeGroup) {
 	for {
 		e.publishMu.Lock()
@@ -239,5 +292,6 @@ func (e *Explorer) publishChildSizes(folder string, group *childSizeGroup) {
 			listener(update)
 		}
 		e.publishMu.Unlock()
+		e.publishStatusFor(folder)
 	}
 }

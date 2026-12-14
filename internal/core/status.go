@@ -22,6 +22,9 @@ const (
 	FolderSizeReady FolderSizeState = "ready"
 	// FolderSizeCancelled means the scan was interrupted and no total is shown.
 	FolderSizeCancelled FolderSizeState = "cancelled"
+	// FolderSizeLink marks a child Folder that is a symbolic link: it is
+	// not followed, so it has no size.
+	FolderSizeLink FolderSizeState = "link"
 )
 
 const (
@@ -29,15 +32,20 @@ const (
 	CalculatingText = "calculating…"
 	// CancelledSizeText replaces a Folder total whose scan was cancelled.
 	CancelledSizeText = "—"
+	// AtLeastPrefix starts a selection total that is still calculating.
+	AtLeastPrefix = "≥ "
 )
 
 // StatusBar is the view model rendered by the bottom status bar.
 type StatusBar struct {
-	Folder     string
-	Kind       StatusKind
-	Count      int
-	Size       int64
-	SizeText   string
+	Folder   string
+	Kind     StatusKind
+	Count    int
+	Size     int64
+	SizeText string
+	// FolderSize tells whether Size is complete: for a selection it is
+	// calculating while any selected Folder's size is still unknown, and
+	// Size then holds the sizes known so far.
 	FolderSize FolderSizeState
 	Text       string
 }
@@ -139,27 +147,13 @@ func (e *Explorer) statusLocked() StatusBar {
 
 func (e *Explorer) statusForLocked(folder string) StatusBar {
 	if folder == e.folder && len(e.selection) > 0 {
-		var total int64
-		for _, entry := range e.selection {
-			total += entry.Size
-		}
-		sizeText := FormatSize(total)
-		return StatusBar{
-			Folder:   folder,
-			Kind:     StatusSelection,
-			Count:    len(e.selection),
-			Size:     total,
-			SizeText: sizeText,
-			Text:     fmt.Sprintf("%d selected, %s", len(e.selection), sizeText),
-		}
+		return e.selectionStatusLocked(folder)
 	}
 	state := FolderSizeCalculating
 	var size int64
-	if scan, ok := e.scans[folder]; ok {
-		state = scan.state
-		if state == FolderSizeReady {
-			size = scan.size
-		}
+	if group, ok := e.childSizes[folder]; ok {
+		total := group.totalLocked()
+		state, size = total.state, total.size
 	}
 	sizeText := CalculatingText
 	switch state {
@@ -177,6 +171,40 @@ func (e *Explorer) statusForLocked(folder string) StatusBar {
 		SizeText:   sizeText,
 		FolderSize: state,
 		Text:       fmt.Sprintf("%s, %s", entryCountText(count), sizeText),
+	}
+}
+
+// selectionStatusLocked totals the selected Entries. A selected Folder counts
+// with its measured size; one still being measured makes the total a lower
+// bound, and a linked, unreadable or other-filesystem Folder counts as 0.
+func (e *Explorer) selectionStatusLocked(folder string) StatusBar {
+	var total int64
+	state := FolderSizeReady
+	for _, entry := range e.selection {
+		switch entry.Metadata.FolderSize {
+		case "":
+			total += entry.Size
+		case FolderSizeReady:
+			total += entry.Metadata.Size
+		case FolderSizeCalculating:
+			state = FolderSizeCalculating
+		}
+	}
+	sizeText := FormatSize(total)
+	if state == FolderSizeCalculating {
+		sizeText = CalculatingText
+		if total > 0 {
+			sizeText = AtLeastPrefix + FormatSize(total) + ", " + CalculatingText
+		}
+	}
+	return StatusBar{
+		Folder:     folder,
+		Kind:       StatusSelection,
+		Count:      len(e.selection),
+		Size:       total,
+		SizeText:   sizeText,
+		FolderSize: state,
+		Text:       fmt.Sprintf("%d selected, %s", len(e.selection), sizeText),
 	}
 }
 

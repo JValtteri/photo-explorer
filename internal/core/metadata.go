@@ -70,8 +70,9 @@ type Metadata struct {
 	Permissions string
 	// FolderSize is set on a child Folder whose size is measured in the
 	// background: Size then holds the measured size once it is Ready, and
-	// the Size Field has no value until then. It is empty for Files and for
-	// Folders that are not measured, whose Size is the listed size.
+	// the Size Field has no value until then. A linked Folder is
+	// FolderSizeLink and never has one. It is empty for Files, whose Size is
+	// the listed size.
 	FolderSize FolderSizeState
 
 	DateTaken    time.Time

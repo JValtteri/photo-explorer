@@ -24,113 +24,19 @@ func (systemClock) AfterFunc(d time.Duration, f func()) Timer {
 	return time.AfterFunc(d, f)
 }
 
-type folderScan struct {
-	state      FolderSizeState
-	size       int64
-	cancel     context.CancelFunc
-	away       Timer
-	generation uint64
-}
-
-// forgetFolderSize drops a Folder's cached or in-flight size scan so the next
-// listing starts a fresh measurement. Operations call this after changing the
-// contents of the current Folder.
+// forgetFolderSize drops a Folder's measured or in-flight child Folder sizes,
+// and with them its total, so the next listing measures them anew.
+// Operations call this after changing the contents of the current Folder.
 func (e *Explorer) forgetFolderSize(folder string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if scan, ok := e.scans[folder]; ok {
-		if scan.away != nil {
-			scan.away.Stop()
+	if group, ok := e.childSizes[folder]; ok {
+		if group.away != nil {
+			group.away.Stop()
 		}
-		scan.cancel()
-		delete(e.scans, folder)
+		group.cancel()
+		delete(e.childSizes, folder)
 	}
-}
-
-// applyFolderSizeNavigation starts a scan for the Folder being shown and gives
-// the Folder left behind its grace period. It runs after a successful listing
-// so it never duplicates the navigation logic in runList.
-func (e *Explorer) applyFolderSizeNavigation(oldFolder, newFolder string, ctx context.Context) {
-	e.mu.Lock()
-	if oldFolder != "" && oldFolder != newFolder {
-		e.scheduleAwayLocked(oldFolder)
-	}
-	if newFolder != "" {
-		scan, ok := e.scans[newFolder]
-		if !ok {
-			e.startScanLocked(newFolder, ctx)
-		} else {
-			if scan.away != nil {
-				scan.away.Stop()
-				scan.away = nil
-			}
-			if scan.state == FolderSizeCancelled {
-				e.startScanLocked(newFolder, ctx)
-			}
-		}
-	}
-	e.mu.Unlock()
-	e.publishCurrentStatus()
-}
-
-func (e *Explorer) startScanLocked(folder string, ctx context.Context) {
-	e.scanGen++
-	generation := e.scanGen
-	scanCtx, cancel := context.WithCancel(ctx)
-	e.scans[folder] = &folderScan{
-		state:      FolderSizeCalculating,
-		cancel:     cancel,
-		generation: generation,
-	}
-	go e.scanFolderSize(scanCtx, folder, generation)
-}
-
-func (e *Explorer) scheduleAwayLocked(folder string) {
-	scan, ok := e.scans[folder]
-	if !ok || scan.state != FolderSizeCalculating || scan.away != nil {
-		return
-	}
-	scan.away = e.clock.AfterFunc(e.grace, func() { e.cancelFolderSize(folder, scan.generation) })
-}
-
-func (e *Explorer) cancelFolderSize(folder string, generation uint64) {
-	e.mu.Lock()
-	scan, ok := e.scans[folder]
-	if !ok || scan.generation != generation || scan.state != FolderSizeCalculating {
-		e.mu.Unlock()
-		return
-	}
-	scan.away = nil
-	scan.cancel()
-	scan.state = FolderSizeCancelled
-	scan.size = 0
-	e.mu.Unlock()
-	e.publishStatusFor(folder)
-}
-
-func (e *Explorer) scanFolderSize(ctx context.Context, folder string, generation uint64) {
-	size, err := folderSize(ctx, e.files, folder)
-
-	e.mu.Lock()
-	scan, ok := e.scans[folder]
-	if !ok || scan.generation != generation {
-		e.mu.Unlock()
-		return
-	}
-	if scan.away != nil {
-		scan.away.Stop()
-		scan.away = nil
-	}
-	if err != nil || ctx.Err() != nil {
-		scan.cancel()
-		scan.state = FolderSizeCancelled
-		scan.size = 0
-	} else {
-		scan.state = FolderSizeReady
-		scan.size = size
-	}
-	e.mu.Unlock()
-	e.publishStatusFor(folder)
 }
 
 // folderSize sums the sizes of all Files in a Folder and its child Folders,

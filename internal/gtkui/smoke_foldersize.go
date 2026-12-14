@@ -10,9 +10,9 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
-// smokeChildSizes checks ticket 46 in a throwaway Folder made with
+// smokeChildSizes checks tickets 46 and 49 in a throwaway Folder made with
 // os.MkdirTemp: a child Folder's Size cell shows its measured size once
-// core has streamed it in.
+// core has streamed it in, and the status bar total includes it.
 func (a *app) smokeChildSizes(fail func(string, ...any), done func()) {
 	start := a.explorer.CurrentFolder()
 	dir, err := os.MkdirTemp("", "gotk4-smoke-sizes-")
@@ -46,17 +46,19 @@ func (a *app) smokeChildSizes(fail func(string, ...any), done func()) {
 		return ""
 	}
 	const want = "2.9 KiB"
+	const wantTotal = "2 Entries, 2.9 KiB"
 	a.afterShow = func() {
 		tries := 0
 		glib.TimeoutAdd(50, func() bool {
-			text := sizeCell()
-			if text == want {
-				log.Printf("smoke: child Folder size in the Size column ok (%q)", text)
+			text, summary := sizeCell(), a.summary.Text()
+			// Ticket 49: the total is the child's size plus top.txt.
+			if text == want && summary == wantTotal {
+				log.Printf("smoke: child Folder size in the Size column ok (%q, total %q)", text, summary)
 				finish()
 				return false
 			}
 			if tries++; tries > 100 {
-				fail("child sizes: Size cell of %s = %q, want %q", sub, text, want)
+				fail("child sizes: Size cell of %s = %q, want %q; status %q, want %q", sub, text, want, summary, wantTotal)
 				finish()
 				return false
 			}

@@ -34,9 +34,7 @@ type Explorer struct {
 
 	grace        time.Duration
 	clock        Clock
-	scans        map[string]*folderScan
 	folderCounts map[string]int
-	scanGen      uint64
 	listeners    map[uint64]func(StatusBar)
 	listenerGen  uint64
 
@@ -52,7 +50,6 @@ func newExplorer(files FileSystem) *Explorer {
 		prefs:        DefaultPreferences(""),
 		grace:        5 * time.Second,
 		clock:        systemClock{},
-		scans:        make(map[string]*folderScan),
 		folderCounts: make(map[string]int),
 		listeners:    make(map[uint64]func(StatusBar)),
 

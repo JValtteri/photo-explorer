@@ -236,7 +236,6 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 	e.selection = nil
 	e.folderCounts[folder] = len(entries)
 	e.applyChildSizesLocked(ctx, oldFolder, infos)
-	newFolder := e.folder
 	result := e.entriesCopyLocked()
 	previous, done := e.metaDone, make(chan struct{})
 	e.metaDone = done
@@ -254,7 +253,7 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 		}()
 	}
 
-	e.applyFolderSizeNavigation(oldFolder, newFolder, ctx)
+	e.publishCurrentStatus()
 	return result, nil
 }
 

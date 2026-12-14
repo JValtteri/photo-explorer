@@ -228,11 +228,10 @@ func TestExplorerBrowsingDoesNotWaitForFolderSizeScan(t *testing.T) {
 	if current.Folder != "/other" || current.Count != 1 {
 		t.Errorf("current status = %#v, want /other with 1 Entry", current)
 	}
-	// At most one List for the Folder Size scan of /photos and one for the
-	// size of its child Folder /photos/sub (which may not have started yet);
-	// neither is restarted.
-	if got := files.listCount("/photos/sub"); got < 1 || got > 2 {
-		t.Errorf("List calls for /photos/sub = %d, want 1 or 2", got)
+	// /photos/sub is walked once, for its own size, which feeds the total;
+	// leaving does not restart it.
+	if got := files.listCount("/photos/sub"); got != 1 {
+		t.Errorf("List calls for /photos/sub = %d, want 1", got)
 	}
 	close(files.release)
 }
@@ -272,10 +271,9 @@ func TestExplorerReturnWithinGraceContinuesFolderSizeScan(t *testing.T) {
 	if _, err := explorer.Navigate(context.Background(), "/photos"); err != nil {
 		t.Fatalf("Navigate back within grace: %v", err)
 	}
-	// The Folder Size scan and the child Folder size list it at most once
-	// each: neither is restarted.
-	if got := files.listCount("/photos/sub"); got < 1 || got > 2 {
-		t.Fatalf("List calls for /photos/sub after early return = %d, want 1 or 2", got)
+	// The scan is not restarted.
+	if got := files.listCount("/photos/sub"); got != 1 {
+		t.Fatalf("List calls for /photos/sub after early return = %d, want 1", got)
 	}
 	if status := explorer.StatusSummary(); status.FolderSize != core.FolderSizeCalculating {
 		t.Errorf("status after early return = %#v, want calculating", status)
@@ -347,13 +345,10 @@ func TestExplorerGraceExpiryCancelsAndReturnRestartsFolderSizeScan(t *testing.T)
 		t.Errorf("cancelled status = %#v, want no partial total", cancelled)
 	}
 
-	// The child Folder size of /photos also lists /photos/sub, so count
-	// from here rather than from the start.
-	before := files.listCount("/photos/sub")
 	if _, err := explorer.Navigate(context.Background(), "/photos"); err != nil {
 		t.Fatalf("Navigate back after cancellation: %v", err)
 	}
-	for deadline := time.Now().Add(2 * time.Second); files.listCount("/photos/sub") <= before; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Second); files.listCount("/photos/sub") < 2; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("return after cancellation did not restart the Folder size scan")
 		}
