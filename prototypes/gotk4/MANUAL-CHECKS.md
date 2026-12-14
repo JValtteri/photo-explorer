@@ -22,7 +22,7 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
    Pass: both Files vanish from the list. Double-click `in/` and they are there. Backspace goes up.
 
 5. **Internal Ctrl-copy.** Drag `c.jpg` onto `out/` while holding Ctrl.
-   Pass: `c.jpg` stays in the list and a copy appears in `out/`. The `drop:` log line shows `action=GDK_ACTION_COPY`; a move shows `GDK_ACTION_MOVE`. If Ctrl is ignored, note what the `offered=` field in the log says.
+   Pass: `c.jpg` stays in the list and a copy appears in `out/`. The `drop:` log line shows `action=Copy`; a move shows `action=Move`. The action comes from the `offered=` actions, not from reading Ctrl. While dragging, the Folder row under the pointer is highlighted. Also check that the terminal shows no `gtk_drop_target` criticals.
 
 6. **Drop in from Dolphin or Nautilus.** Drag a File from Dolphin onto empty space in the prototype, and again onto a Folder row.
    Pass: the File is **copied**, not moved: it is still in Dolphin. It lands in the current Folder or in the Folder you dropped on.

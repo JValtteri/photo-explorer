@@ -3,6 +3,8 @@ package main
 import (
 	"reflect"
 	"testing"
+
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 )
 
 func TestSplitLocation(t *testing.T) {
@@ -70,5 +72,27 @@ func TestModeString(t *testing.T) {
 	}
 	if got := modeString(0o640, false); got != "-rw-r-----" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestChooseDropAction(t *testing.T) {
+	both := gdk.ActionCopy | gdk.ActionMove
+	cases := []struct {
+		offered  gdk.DragAction
+		internal bool
+		want     gdk.DragAction
+	}{
+		{gdk.ActionCopy, true, gdk.ActionCopy}, // Ctrl-drag inside the window
+		{gdk.ActionMove, true, gdk.ActionMove},
+		{both, true, gdk.ActionMove},
+		{both, false, gdk.ActionCopy},
+		{both | gdk.ActionLink, false, gdk.ActionCopy},
+		{gdk.ActionMove, false, gdk.ActionMove},
+		{gdk.ActionLink, false, 0},
+	}
+	for _, c := range cases {
+		if got := chooseDropAction(c.offered, c.internal); got != c.want {
+			t.Errorf("chooseDropAction(%v, %v) = %v, want %v", c.offered, c.internal, got, c.want)
+		}
 	}
 }

@@ -63,3 +63,5 @@ On the positive side, `MultiSelection` (with Shift and Ctrl built in), per-row `
 - removal of Fyne.
 
 If DnD or clipboard interop fails, or GVfs listing is poor, keep Fyne and correct ADR 0001's cgo-free claim, which is wrong because Fyne (GL/GLFW) and go-libraw both use cgo. Adopting the GIO adapter on its own is still worth considering for network drives.
+
+- 2026-12-14: User's manual results so far (KDE Plasma Wayland, GTK 4.18.6). Drag-out to Dolphin PASS, trash PASS, performance good. Ctrl-drag copy FAIL (it moved) and drop from Dolphin FAIL (never dropped, with `gtk_drop_target` criticals); both were prototype bugs, fixed by using one list-wide drop target and taking the action from the drop's offered actions. Awaiting retest. SFTP FAIL because GVfs (gvfs-backends) isn't installed on this KDE system, so GIO network access needs GVfs as a runtime dependency on KDE. Text tops look clipped (under investigation).

@@ -58,7 +58,10 @@ type app struct {
 	entries []core.Entry // in display order
 	byPath  map[string]core.Entry
 	sort    core.SortState
-	cells   map[uintptr]*cell
+	cells   map[uintptr]*cell // by list item
+	labels  map[uintptr]*cell // by label widget, for drop hit-testing
+	scroll  *gtk.ScrolledWindow
+	dropRow string // Folder row highlighted during a drag, or ""
 
 	smoke        bool
 	smokeStarted bool
@@ -73,7 +76,7 @@ func main() {
 		start, _ = os.UserHomeDir()
 	}
 
-	a := &app{ctx: context.Background(), byPath: map[string]core.Entry{}, cells: map[uintptr]*cell{}, smoke: *smoke}
+	a := &app{ctx: context.Background(), byPath: map[string]core.Entry{}, cells: map[uintptr]*cell{}, labels: map[uintptr]*cell{}, smoke: *smoke}
 	a.gapp = gtk.NewApplication("io.github.jvaltteri.PhotoExplorerGtkProto", gio.ApplicationNonUnique)
 	a.gapp.ConnectActivate(func() {
 		a.build()
@@ -161,9 +164,15 @@ func (a *app) build() {
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetVExpand(true)
 	scroll.SetChild(a.view)
-	// Drops that land outside a Folder row (empty space, or a File row)
-	// import external Files into the current Folder.
-	scroll.AddController(a.dropTarget(func() (string, bool) { return a.explorer.CurrentFolder(), true }))
+	a.scroll = scroll
+	// One drop target for the whole list. Per-cell targets nested inside a
+	// list-wide one made GTK 4.18 on Wayland lose track of the current drop
+	// (gtk_drop_target_handle_event assertions) and drops never arrived.
+	scroll.AddController(a.dropTarget())
+
+	css := gtk.NewCSSProvider()
+	css.LoadFromData("label.drop-row { background-color: alpha(@theme_selected_bg_color, 0.35); }")
+	gtk.StyleContextAddProviderForDisplay(a.win.Widget.Display(), css, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 	a.status = gtk.NewLabel("")
 	a.status.SetXAlign(0)
@@ -176,8 +185,8 @@ func (a *app) build() {
 	a.win.Present()
 }
 
-// cellFactory builds one column's cells. Every cell is a drag source and a
-// drop target; drops onto a Folder row go into that Folder.
+// cellFactory builds one column's cells. Every cell is a drag source; the
+// single list-wide drop target finds the cell under the pointer by label.
 func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 	f := gtk.NewSignalListItemFactory()
 	f.ConnectSetup(func(obj *coreglib.Object) {
@@ -187,6 +196,7 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 		c.label.SetHExpand(true)
 		c.label.SetEllipsize(3) // PANGO_ELLIPSIZE_END
 		a.cells[obj.Native()] = c
+		a.labels[widgetID(c.label)] = c
 
 		src := gtk.NewDragSource()
 		src.SetActions(gdk.ActionCopy | gdk.ActionMove)
@@ -203,10 +213,6 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 			a.run("refresh", a.explorer.Refresh)
 		})
 		c.label.AddController(src)
-		c.label.AddController(a.dropTarget(func() (string, bool) {
-			e, ok := a.byPath[c.path]
-			return e.Path, ok && e.Kind == core.FolderKind
-		}))
 		li.SetChild(c.label)
 	})
 	f.ConnectBind(func(obj *coreglib.Object) {
@@ -219,29 +225,36 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 			text += "/"
 		}
 		c.label.SetText(text)
+		if c.path != "" && c.path == a.dropRow {
+			c.label.AddCSSClass("drop-row")
+		} else {
+			c.label.RemoveCSSClass("drop-row")
+		}
 	})
 	return f
 }
 
-// dropTarget accepts GdkFileList drops. folder returns the destination and
-// whether this widget accepts drops at all (File rows do not, so the drop
-// falls through to the scrolled window's current-Folder target).
-func (a *app) dropTarget(folder func() (string, bool)) *gtk.DropTarget {
+// dropTarget accepts GdkFileList drops anywhere in the list. A drop onto a
+// Folder row goes into that Folder; anything else (empty space, a File row,
+// the header) goes into the current Folder.
+func (a *app) dropTarget() *gtk.DropTarget {
 	dt := gtk.NewDropTarget(gdk.GTypeFileList, gdk.ActionCopy|gdk.ActionMove)
 	dt.ConnectAccept(func(drop gdk.Dropper) bool {
-		_, ok := folder()
-		return ok && gdk.BaseDrop(drop).Formats().ContainGType(gdk.GTypeFileList)
+		return gdk.BaseDrop(drop).Formats().ContainGType(gdk.GTypeFileList)
 	})
-	choose := func(float64, float64) gdk.DragAction {
+	choose := func(x, y float64) gdk.DragAction {
+		a.setDropRow(a.folderRowAt(x, y))
 		action, _ := a.dropAction(dt)
 		return action
 	}
 	dt.ConnectEnter(choose)
 	dt.ConnectMotion(choose)
-	dt.ConnectDrop(func(v *coreglib.Value, _, _ float64) bool {
-		dest, ok := folder()
-		if !ok {
-			return false
+	dt.ConnectLeave(func() { a.setDropRow("") })
+	dt.ConnectDrop(func(v *coreglib.Value, x, y float64) bool {
+		a.setDropRow("")
+		dest := a.folderRowAt(x, y)
+		if dest == "" {
+			dest = a.explorer.CurrentFolder()
 		}
 		files, ok := v.GoValue().(*gdk.FileList)
 		if !ok {
@@ -256,7 +269,7 @@ func (a *app) dropTarget(folder func() (string, bool)) *gtk.DropTarget {
 		}
 		log.Printf("drop: %d Entries -> %s internal=%v action=%v offered=%v", len(paths), dest, internal, action,
 			gdk.BaseDrop(dt.CurrentDrop()).Actions())
-		if len(paths) == 0 || (internal && dest == a.explorer.CurrentFolder() && action == gdk.ActionMove) {
+		if len(paths) == 0 || action == 0 || (internal && dest == a.explorer.CurrentFolder() && action == gdk.ActionMove) {
 			return false
 		}
 		intent := core.DropIntent{SourcePaths: paths, Destination: dest, Copy: action == gdk.ActionCopy, External: !internal}
@@ -266,17 +279,68 @@ func (a *app) dropTarget(folder func() (string, bool)) *gtk.DropTarget {
 	return dt
 }
 
-// dropAction is Move for a drag from this window, Copy with Ctrl held or for
-// an external drag.
+// folderRowAt returns the Folder whose row is under (x, y) in the scrolled
+// window's coordinates, or "" if the point is not on a Folder row.
+func (a *app) folderRowAt(x, y float64) string {
+	picked := a.scroll.Pick(x, y, gtk.PickDefault)
+	for picked != nil {
+		w := gtk.BaseWidget(picked)
+		if w == nil || widgetID(w) == widgetID(a.scroll) {
+			return ""
+		}
+		if c, ok := a.labels[widgetID(w)]; ok {
+			if e, ok := a.byPath[c.path]; ok && e.Kind == core.FolderKind {
+				return e.Path
+			}
+			return ""
+		}
+		picked = w.Parent()
+	}
+	return ""
+}
+
+// setDropRow highlights the cells of the Folder row under the pointer.
+func (a *app) setDropRow(path string) {
+	if path == a.dropRow {
+		return
+	}
+	for _, c := range a.cells {
+		switch c.path {
+		case a.dropRow:
+			c.label.RemoveCSSClass("drop-row")
+		case path:
+			c.label.AddCSSClass("drop-row")
+		}
+	}
+	a.dropRow = path
+}
+
+// dropAction picks the action from what the drop negotiated. Modifier state
+// is not read: during a Wayland drag GTK does not see the keyboard, but the
+// compositor already narrows the offered actions (Ctrl -> Copy).
 func (a *app) dropAction(dt *gtk.DropTarget) (gdk.DragAction, bool) {
-	internal := false
-	if d := dt.CurrentDrop(); d != nil {
-		internal = gdk.BaseDrop(d).Drag() != nil
+	d := dt.CurrentDrop()
+	if d == nil {
+		return 0, false
 	}
-	if !internal || dt.CurrentEventState()&gdk.ControlMask != 0 {
-		return gdk.ActionCopy, internal
+	drop := gdk.BaseDrop(d)
+	internal := drop.Drag() != nil
+	return chooseDropAction(drop.Actions(), internal), internal
+}
+
+// chooseDropAction: a single offered action wins; when both Copy and Move
+// are open, an internal drag moves and an external one copies.
+func chooseDropAction(offered gdk.DragAction, internal bool) gdk.DragAction {
+	canCopy, canMove := offered&gdk.ActionCopy != 0, offered&gdk.ActionMove != 0
+	switch {
+	case canCopy && canMove && internal:
+		return gdk.ActionMove
+	case canCopy:
+		return gdk.ActionCopy
+	case canMove:
+		return gdk.ActionMove
 	}
-	return gdk.ActionMove, internal
+	return 0
 }
 
 func (a *app) dragPaths(row string) []string {
@@ -580,3 +644,5 @@ func (a *app) mount(root, p, arg string) {
 		a.openLocation(arg)
 	})
 }
+
+func widgetID(w gtk.Widgetter) uintptr { return coreglib.InternObject(w).Native() }
