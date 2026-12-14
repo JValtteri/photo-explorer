@@ -74,6 +74,7 @@ func TestExplorerAndPreviewPanelShareOneConfiguration(t *testing.T) {
 	if _, err := restarted.Open(ctx, "/p"); err != nil {
 		t.Fatalf("restart Open: %v", err)
 	}
+	waitMetadata(t, restarted)
 	if got := restarted.VisibleFields(); !reflect.DeepEqual(got, wantDetail) {
 		t.Errorf("restored detail fields: got %v, want %v", got, wantDetail)
 	}

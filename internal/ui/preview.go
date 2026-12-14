@@ -116,7 +116,13 @@ func (s *Shell) storePreviewWidthFromOffset(offset float64) {
 // worker pool, generation and cancellation; the UI only applies the result.
 func (s *Shell) previewResult() func(core.PreviewView) {
 	return func(view core.PreviewView) {
-		fyne.Do(func() { s.updatePreview(view) })
+		fyne.Do(func() {
+			if s.previewGate != nil {
+				s.previewGate(view, func() { s.updatePreview(view) })
+				return
+			}
+			s.updatePreview(view)
+		})
 	}
 }
 

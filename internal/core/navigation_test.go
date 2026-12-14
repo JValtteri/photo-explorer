@@ -20,6 +20,8 @@ func TestExplorerOpenBuildsBreadcrumbsAndShowsEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
+	entries = explorer.Entries()
 	if len(entries) != 1 || entries[0].Name != "Raw.CR2" {
 		t.Fatalf("Open entries: %#v", entries)
 	}
@@ -54,6 +56,7 @@ func TestExplorerChildFoldersListsOnlyFoldersAndCanBeSelected(t *testing.T) {
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
 
 	nodes, err := explorer.ChildFolders(ctx, "/photos")
 	if err != nil {
@@ -97,6 +100,7 @@ func TestExplorerChildFoldersHasNoMetadataStatusOrProfileSideEffects(t *testing.
 	if _, err := explorer.Open(ctx, "/photos"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
 	if got := explorer.CurrentProfile(); got != core.PhotoFolderProfile {
 		t.Fatalf("CurrentProfile after Open = %v, want Photo Folder", got)
 	}
@@ -148,6 +152,7 @@ func TestExplorerNavigateBackForwardAndUpUpdateEntriesAndHistory(t *testing.T) {
 	if _, err := explorer.Open(ctx, "/photos/holiday"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
 
 	steps := []struct {
 		name       string
@@ -250,6 +255,7 @@ func TestExplorerNavigationCancelsListingForPreviousFolder(t *testing.T) {
 	if _, err := explorer.Open(ctx, "/start"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
 
 	slowDone := make(chan error, 1)
 	go func() {
@@ -303,6 +309,7 @@ func TestExplorerNavigationDiscardsStaleListingFromPreviousFolder(t *testing.T) 
 	if _, err := explorer.Open(ctx, "/start"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
 
 	slowDone := make(chan error, 1)
 	go func() {

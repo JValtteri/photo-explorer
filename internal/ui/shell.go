@@ -80,6 +80,9 @@ type Shell struct {
 	previewStatus        *widget.Label
 	previewConfig        *fyne.Container
 	previewPhotoProfile  bool
+	// previewGate, when set by a test, wraps applying each finished preview
+	// so the test can observe it and stop late previews outliving it.
+	previewGate func(view core.PreviewView, apply func())
 }
 
 // ShellOption configures a Shell. Named options keep the constructor stable
@@ -159,6 +162,12 @@ func NewShell(ctx context.Context, explorer *core.Explorer, folder string, optio
 	shell.root = container.NewBorder(shell.navBar, shell.bottomPanel, nil, nil,
 		container.NewBorder(shell.nameBar, nil, nil, nil, shell.previewSplit))
 	shell.refreshStatus()
+	// Photo metadata arrives after Open returned. Subscribe, then catch up
+	// with anything that arrived while the shell was being built.
+	explorer.OnMetadataChanged(func(update core.MetadataUpdate) {
+		fyne.Do(func() { shell.applyMetadata(update.Changed) })
+	})
+	shell.applyMetadata(nil)
 	return shell, nil
 }
 
@@ -436,6 +445,11 @@ func (s *Shell) navigate(action func(context.Context) ([]core.Entry, error)) {
 // sequence. Every command that replaces the visible Entries uses it so the
 // table, status, selection, preview and folder tree cannot drift apart.
 func (s *Shell) applyEntries(entries []core.Entry) {
+	// Metadata may have arrived between the command returning and this
+	// callback; core's current Entries for the same listing are fresher.
+	if latest := s.explorer.Entries(); samePaths(latest, entries) {
+		entries = latest
+	}
 	s.entries = entries
 	s.clearSelection()
 	s.status.SetText(s.explorer.Status())

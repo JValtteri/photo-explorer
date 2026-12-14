@@ -215,6 +215,8 @@ func TestFocusSelectionDoesNotChangeDetailEntryValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
+	entries = explorer.Entries()
 	if len(entries) != 2 {
 		t.Fatalf("listed Entries: got %d, want 2", len(entries))
 	}

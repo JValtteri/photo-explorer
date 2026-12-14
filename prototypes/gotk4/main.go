@@ -228,7 +228,7 @@ func (a *app) openLocation(arg string) {
 			a.show(entries)
 			if a.smoke && !a.smokeStarted {
 				a.smokeStarted = true
-				a.runSmoke()
+				a.whenMetadataSettled(a.runSmoke)
 			}
 		})
 	}()

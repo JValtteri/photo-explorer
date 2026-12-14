@@ -21,13 +21,20 @@ type metadataCacheKey struct {
 	Modified int64
 }
 
+func cacheKey(file FileInfo) metadataCacheKey {
+	return metadataCacheKey{Path: file.Path, Size: file.Size, Modified: file.Modified.UnixNano()}
+}
+
 // MetadataLoader reads Photo metadata through a bounded pool of background
-// workers. Results are cached in memory by path, size and modification time;
-// failures are not cached so a later visit can retry. It holds no decoders
-// and performs no filesystem calls of its own.
+// workers. The bound holds across concurrent loads, so a listing that is
+// being cancelled and its replacement never read more Files at once than the
+// configured number of workers. Results are cached in memory by path, size and
+// modification time; failures are not cached so a later visit can retry. It
+// holds no decoders and performs no filesystem calls of its own.
 type MetadataLoader struct {
 	reader  MetadataReader
 	workers int
+	slots   chan struct{}
 
 	mu    sync.Mutex
 	cache map[metadataCacheKey]Metadata
@@ -41,6 +48,7 @@ func NewMetadataLoader(reader MetadataReader, workers int) *MetadataLoader {
 	return &MetadataLoader{
 		reader:  reader,
 		workers: workers,
+		slots:   make(chan struct{}, workers),
 		cache:   make(map[metadataCacheKey]Metadata),
 	}
 }
@@ -48,12 +56,7 @@ func NewMetadataLoader(reader MetadataReader, workers int) *MetadataLoader {
 // Load reads metadata for the Photo Files in files. Cancelled or unprocessed
 // Files get a result carrying ctx's error and blank Metadata Fields.
 func (l *MetadataLoader) Load(ctx context.Context, files []FileInfo) []MetadataRead {
-	photos := make([]FileInfo, 0, len(files))
-	for _, file := range files {
-		if !file.IsFolder && IsPhotoName(file.Name) {
-			photos = append(photos, file)
-		}
-	}
+	photos := photoInfos(files)
 	results := make([]MetadataRead, len(photos))
 	processed := make([]bool, len(photos))
 	for i, file := range photos {
@@ -62,46 +65,10 @@ func (l *MetadataLoader) Load(ctx context.Context, files []FileInfo) []MetadataR
 	if len(photos) == 0 || l.reader == nil {
 		return results
 	}
-
-	jobs := make(chan int)
-	var wg sync.WaitGroup
-	workers := l.workers
-	if workers > len(photos) {
-		workers = len(photos)
+	for read := range l.stream(ctx, photos) {
+		results[read.index] = read.MetadataRead
+		processed[read.index] = true
 	}
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case index, ok := <-jobs:
-					if !ok {
-						return
-					}
-					if err := ctx.Err(); err != nil {
-						results[index].Err = err
-						processed[index] = true
-						continue
-					}
-					results[index] = l.readOne(ctx, photos[index])
-					processed[index] = true
-				}
-			}
-		}()
-	}
-enqueue:
-	for i := range photos {
-		select {
-		case <-ctx.Done():
-			break enqueue
-		case jobs <- i:
-		}
-	}
-	close(jobs)
-	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		for i := range results {
 			if !processed[i] {
@@ -112,12 +79,92 @@ enqueue:
 	return results
 }
 
-func (l *MetadataLoader) readOne(ctx context.Context, file FileInfo) MetadataRead {
-	key := metadataCacheKey{
-		Path:     file.Path,
-		Size:     file.Size,
-		Modified: file.Modified.UnixNano(),
+// Stream reads metadata for the Photo Files in files and delivers each result
+// as soon as it is read, in completion order. The channel is closed when every
+// File has been read or ctx is cancelled; Files not read before cancellation
+// produce no result. The channel is buffered for every result, so workers
+// never block on a consumer that stops reading and no goroutine outlives the
+// work.
+func (l *MetadataLoader) Stream(ctx context.Context, files []FileInfo) <-chan MetadataRead {
+	photos := photoInfos(files)
+	out := make(chan MetadataRead, len(photos))
+	if len(photos) == 0 || l.reader == nil {
+		close(out)
+		return out
 	}
+	go func() {
+		defer close(out)
+		for read := range l.stream(ctx, photos) {
+			out <- read.MetadataRead
+		}
+	}()
+	return out
+}
+
+// Cached returns the cached metadata for an unchanged Photo without reading it.
+func (l *MetadataLoader) Cached(file FileInfo) (Metadata, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	metadata, ok := l.cache[cacheKey(file)]
+	return metadata, ok
+}
+
+type indexedRead struct {
+	MetadataRead
+	index int
+}
+
+// stream runs the worker pool over photos. Each worker takes a loader-wide
+// slot per read, so the bound also covers loads running at the same time.
+func (l *MetadataLoader) stream(ctx context.Context, photos []FileInfo) <-chan indexedRead {
+	out := make(chan indexedRead, len(photos))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range min(l.workers, len(photos)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				select {
+				case <-ctx.Done():
+					continue
+				case l.slots <- struct{}{}:
+				}
+				if ctx.Err() == nil {
+					out <- indexedRead{MetadataRead: l.readOne(ctx, photos[index]), index: index}
+				}
+				<-l.slots
+			}
+		}()
+	}
+	go func() {
+	enqueue:
+		for i := range photos {
+			select {
+			case <-ctx.Done():
+				break enqueue
+			case jobs <- i:
+			}
+		}
+		close(jobs)
+		wg.Wait()
+		close(out)
+	}()
+	return out
+}
+
+func photoInfos(files []FileInfo) []FileInfo {
+	photos := make([]FileInfo, 0, len(files))
+	for _, file := range files {
+		if !file.IsFolder && IsPhotoName(file.Name) {
+			photos = append(photos, file)
+		}
+	}
+	return photos
+}
+
+func (l *MetadataLoader) readOne(ctx context.Context, file FileInfo) MetadataRead {
+	key := cacheKey(file)
 	l.mu.Lock()
 	cached, ok := l.cache[key]
 	l.mu.Unlock()

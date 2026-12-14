@@ -172,6 +172,13 @@ func (a *app) checkColumns(fail func(string, ...any), step string) {
 		fail("%s: columns %v (%s), core %v (%s)", step, got, a.shownProfile, want, a.explorer.CurrentProfile())
 		return
 	}
+	// Background metadata must have reached the rows (applyMetadata).
+	for _, e := range a.explorer.Entries() {
+		if shown, ok := a.byPath[e.Path]; !ok || shown.Metadata != e.Metadata || shown.IsPhotoFolder != e.IsPhotoFolder {
+			fail("%s: %s shows stale metadata", step, e.Name)
+			return
+		}
+	}
 	cells := 0
 	for _, c := range a.cells {
 		e, ok := a.byPath[c.path]

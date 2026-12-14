@@ -133,6 +133,13 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 		c.path = li.Item().Cast().(*gtk.StringObject).String()
 		a.bindCell(c)
 	})
+	// An unbound cell keeps its widgets for reuse but shows no Entry, so
+	// in-place updates (show, applyMetadata) must skip it.
+	f.ConnectUnbind(func(obj *coreglib.Object) {
+		if c, ok := a.cells[obj.Native()]; ok {
+			c.path = ""
+		}
+	})
 	f.ConnectTeardown(func(obj *coreglib.Object) {
 		if c, ok := a.cells[obj.Native()]; ok {
 			delete(a.roots, widgetID(c.root))
@@ -142,9 +149,14 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 	return f
 }
 
-// bindCell shows the cell's Entry. A blank Metadata Field stays blank.
+// bindCell shows the cell's Entry. A blank Metadata Field stays blank. A
+// cell whose Entry is no longer listed (one left behind by a removed column)
+// forgets its Path, so later in-place updates skip it.
 func (a *app) bindCell(c *cell) {
-	e := a.byPath[c.path]
+	e, ok := a.byPath[c.path]
+	if !ok {
+		c.path = ""
+	}
 	c.label.SetText(e.Metadata.FieldText(c.field))
 	if c.icon != nil {
 		c.icon.SetFromGIcon(a.entryIcon(e))
@@ -173,7 +185,75 @@ func (a *app) selectedPaths() []string {
 // replaced, keeping the selection of Entries that are still listed and, in
 // the same Folder, the scroll position.
 func (a *app) show(entries []core.Entry) {
+	// Photo metadata may have arrived since the command returned; core's
+	// current Entries for the same listing are then fresher.
+	if latest := a.explorer.Entries(); samePathSet(latest, entries) {
+		entries = latest
+	}
 	a.syncColumns()
+	a.showRows(entries)
+	a.explorer.SetSelection(a.selectedPaths())
+	a.refreshNavigation()
+	a.syncTree()
+	a.setStatus(a.explorer.Status())
+	a.refreshSummary()
+	a.updateActions()
+	if hook := a.afterShow; hook != nil {
+		// Smoke steps check the settled listing, after background metadata.
+		a.afterShow = nil
+		a.whenMetadataSettled(hook)
+	}
+}
+
+// applyMetadata shows Photo metadata that core read in the background for
+// the listing on screen: rows update in place, or move under a Metadata
+// Field sort with selection and scroll position kept, and the columns
+// switch when the Folder turns into a Photo Folder. changed lists the Paths
+// core reported; the preview refreshes when one of them is selected.
+func (a *app) applyMetadata(changed []string) {
+	latest := a.explorer.Entries()
+	if a.explorer.CurrentFolder() != a.shownFolder || !samePathSet(latest, a.entries) {
+		return // a newer listing is on its way through show
+	}
+	a.syncColumns()
+	a.showRows(latest)
+	a.setStatus(a.explorer.Status())
+	if slices.ContainsFunc(a.selectedPaths(), func(p string) bool { return slices.Contains(changed, p) }) {
+		a.focusPreview()
+	}
+}
+
+// whenMetadataSettled runs fn on the main loop once the current listing's
+// background metadata has been read and its updates applied.
+func (a *app) whenMetadataSettled(fn func()) {
+	explorer := a.explorer
+	go func() {
+		_ = explorer.WaitForMetadata(a.ctx)
+		// Updates were queued on the main loop before the wait ended, so
+		// this idle callback runs after them.
+		glib.IdleAdd(fn)
+	}()
+}
+
+// samePathSet reports whether two listings hold the same Entries, in any
+// order.
+func samePathSet(a, b []core.Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	paths := make(map[string]bool, len(a))
+	for _, e := range a {
+		paths[e.Path] = true
+	}
+	for _, e := range b {
+		if !paths[e.Path] {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *app) showRows(entries []core.Entry) {
 	folder := a.explorer.CurrentFolder()
 	sorted := core.SortEntries(entries, a.explorer.CurrentSort())
 	paths := make([]string, len(sorted))
@@ -191,35 +271,25 @@ func (a *app) show(entries []core.Entry) {
 				a.bindCell(c)
 			}
 		}
-	} else {
-		selected := map[string]bool{}
-		for _, p := range a.selectedPaths() {
-			selected[p] = true
-		}
-		vadj := a.scroll.VAdjustment()
-		scrollTo := 0.0
-		if samePlace {
-			scrollTo = vadj.Value()
-		}
-		a.splices++
-		a.model.Splice(0, a.model.NItems(), paths)
-		for i, p := range paths {
-			if selected[p] {
-				a.sel.SelectItem(uint(i), false)
-			}
-		}
-		vadj.SetValue(scrollTo)
-		// The list may clamp the value before it has laid out the new rows.
-		glib.IdleAdd(func() { vadj.SetValue(scrollTo) })
+		return
 	}
-	a.explorer.SetSelection(a.selectedPaths())
-	a.refreshNavigation()
-	a.syncTree()
-	a.setStatus(a.explorer.Status())
-	a.refreshSummary()
-	a.updateActions()
-	if hook := a.afterShow; hook != nil {
-		a.afterShow = nil
-		hook()
+	selected := map[string]bool{}
+	for _, p := range a.selectedPaths() {
+		selected[p] = true
 	}
+	vadj := a.scroll.VAdjustment()
+	scrollTo := 0.0
+	if samePlace {
+		scrollTo = vadj.Value()
+	}
+	a.splices++
+	a.model.Splice(0, a.model.NItems(), paths)
+	for i, p := range paths {
+		if selected[p] {
+			a.sel.SelectItem(uint(i), false)
+		}
+	}
+	vadj.SetValue(scrollTo)
+	// The list may clamp the value before it has laid out the new rows.
+	glib.IdleAdd(func() { vadj.SetValue(scrollTo) })
 }

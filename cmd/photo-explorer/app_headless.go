@@ -25,7 +25,13 @@ func newApp() fyne.App {
 	return test.NewApp()
 }
 
-func run(application fyne.App, _ fyne.Window, entries []core.Entry, status string) {
+func run(application fyne.App, _ fyne.Window, explorer *core.Explorer) {
+	// Photo metadata arrives in the background; the smoke output shows the
+	// listing once it has settled.
+	if err := explorer.WaitForMetadata(context.Background()); err != nil {
+		fmt.Printf("wait for metadata: %v\n", err)
+	}
+	entries, status := explorer.Entries(), explorer.Status()
 	fmt.Println("Photo Explorer headless smoke test:")
 	for _, entry := range entries {
 		fmt.Printf("%s\t%s\t%s\t%s\n", entry.Name, entry.Type, entry.SizeText, entry.Metadata.FieldText(core.DateTakenField))

@@ -62,5 +62,5 @@ func main() {
 			log.Printf("save preview panel state: %v", err)
 		}
 	})
-	run(application, window, shell.Entries(), shell.Status())
+	run(application, window, explorer)
 }

@@ -26,6 +26,11 @@ type Explorer struct {
 	forward       []string
 	listStop      context.CancelFunc
 	listGen       uint64
+	metaDone      chan struct{}
+	metaListeners map[uint64]func(MetadataUpdate)
+	// publishMu orders metadata publication against the start of a new
+	// listing, so no update of a superseded listing is delivered after it.
+	publishMu sync.Mutex
 
 	grace        time.Duration
 	clock        Clock
@@ -45,16 +50,38 @@ func newExplorer(files FileSystem) *Explorer {
 		scans:        make(map[string]*folderScan),
 		folderCounts: make(map[string]int),
 		listeners:    make(map[uint64]func(StatusBar)),
+
+		metaListeners: make(map[uint64]func(MetadataUpdate)),
 	}
 }
 
 // ListFolder returns the Entries of a Folder in default order: Folders before
-// Files, then Name ascending and case-insensitively. Photo Metadata Fields
-// are blank for Folders, Non-photo files and unreadable Photos.
+// Files, then Name ascending and case-insensitively. Unlike the navigation
+// commands it waits for every Photo's metadata, so it suits one-shot callers
+// and tests. Photo Metadata Fields are blank for Folders, Non-photo files and
+// unreadable Photos.
 func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, error) {
-	infos, err := e.files.List(ctx, folder)
+	infos, entries, err := e.listEntries(ctx, folder)
 	if err != nil {
 		return nil, err
+	}
+	if e.metadata != nil {
+		problems := applyReads(entries, e.metadata.Load(ctx, infos), nil)
+		e.setStatus(strings.Join(problems, "; "))
+	}
+	photoFolder := classifyEntries(entries)
+	e.mu.Lock()
+	e.folderIsPhoto = photoFolder
+	e.mu.Unlock()
+	return SortEntries(entries, e.CurrentSort()), nil
+}
+
+// listEntries turns a FileSystem listing into Entries carrying file fields
+// only, in listing order.
+func (e *Explorer) listEntries(ctx context.Context, folder string) ([]FileInfo, []Entry, error) {
+	infos, err := e.files.List(ctx, folder)
+	if err != nil {
+		return nil, nil, err
 	}
 	entries := make([]Entry, 0, len(infos))
 	for _, info := range infos {
@@ -81,44 +108,46 @@ func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, erro
 			},
 		})
 	}
-	e.applyMetadata(ctx, infos, entries)
-	return SortEntries(entries, e.CurrentSort()), nil
+	return infos, entries, nil
 }
 
-// applyMetadata attaches Photo metadata to the matching Entries, records
-// failures as a status message and classifies the Folder.
-func (e *Explorer) applyMetadata(ctx context.Context, infos []FileInfo, entries []Entry) {
+// applyReads merges metadata results into the matching Entries and returns
+// problems extended with one message per failed read. When changed is not
+// nil, the Paths of Entries that gained values are added to it.
+func applyReads(entries []Entry, reads []MetadataRead, changed map[string]bool) []string {
 	byPath := make(map[string]int, len(entries))
 	for i, entry := range entries {
 		byPath[entry.Path] = i
 	}
-	if e.metadata != nil {
-		reads := e.metadata.Load(ctx, infos)
-		problems := make([]string, 0, len(reads))
-		for _, read := range reads {
-			index, ok := byPath[read.File.Path]
-			if !ok {
-				continue
-			}
-			if read.Err != nil {
-				problems = append(problems, fmt.Sprintf("%s: %v", read.File.Name, read.Err))
-				continue
-			}
-			entries[index].Metadata = mergePhotoMetadata(entries[index].Metadata, read.Metadata)
+	var problems []string
+	for _, read := range reads {
+		index, ok := byPath[read.File.Path]
+		if !ok {
+			continue
 		}
-		e.setStatus(strings.Join(problems, "; "))
+		if read.Err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", read.File.Name, read.Err))
+			continue
+		}
+		merged := mergePhotoMetadata(entries[index].Metadata, read.Metadata)
+		if changed != nil && merged != entries[index].Metadata {
+			changed[read.File.Path] = true
+		}
+		entries[index].Metadata = merged
 	}
+	return problems
+}
+
+// classifyEntries marks the Folder Entries of a Photo Folder listing and
+// reports whether the listing is a Photo Folder.
+func classifyEntries(entries []Entry) bool {
 	photoFolder := folderHasPhotoMetadata(entries)
-	e.mu.Lock()
-	e.folderIsPhoto = photoFolder
-	e.mu.Unlock()
-	if photoFolder {
-		for i := range entries {
-			if entries[i].Kind == FolderKind {
-				entries[i].IsPhotoFolder = true
-			}
+	for i := range entries {
+		if entries[i].Kind == FolderKind {
+			entries[i].IsPhotoFolder = photoFolder
 		}
 	}
+	return photoFolder
 }
 
 // folderHasPhotoMetadata reports whether a listing contains a Photo whose

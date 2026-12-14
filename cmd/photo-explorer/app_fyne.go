@@ -15,6 +15,6 @@ func newApp() fyne.App {
 	return app.NewWithID("dev.photoexplorer.PhotoExplorer")
 }
 
-func run(_ fyne.App, window fyne.Window, _ []core.Entry, _ string) {
+func run(_ fyne.App, window fyne.Window, _ *core.Explorer) {
 	window.ShowAndRun()
 }

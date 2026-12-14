@@ -36,6 +36,7 @@ type entryTable struct {
 	*widget.Table
 	modifier    fyne.KeyModifier
 	selectedRow int
+	selectedCol int
 	onSecondary func(widget.TableCellID, fyne.Position)
 	onKey       func(*fyne.KeyEvent) bool
 	onDragStart func(fyne.KeyModifier)
@@ -100,6 +101,7 @@ func (s *Shell) selectEntry(id widget.TableCellID) {
 		return
 	}
 	s.table.selectedRow = id.Row
+	s.table.selectedCol = id.Col
 	if s.table.modifier&fyne.KeyModifierShift != 0 && s.anchorRow >= 0 {
 		low, high := s.anchorRow, id.Row
 		if low > high {

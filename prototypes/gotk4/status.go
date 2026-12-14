@@ -28,22 +28,32 @@ func (a *app) buildStatusBar() gtk.Widgetter {
 	return bar
 }
 
-// watchStatus subscribes to the current Explorer's status changes. Core
-// calls listeners from its worker goroutines, so the label update hops to
-// the GTK main loop and re-reads the summary there; snapshots arriving out
-// of order cannot then leave a stale text behind.
+// watchStatus subscribes to the current Explorer's status and metadata
+// changes. Core calls listeners from its worker goroutines, so updates hop
+// to the GTK main loop and re-read core's state there; snapshots arriving
+// out of order cannot then leave a stale text behind.
 func (a *app) watchStatus() {
 	if a.unsubscribe != nil {
 		a.unsubscribe()
 	}
 	explorer := a.explorer
-	a.unsubscribe = explorer.OnStatusChanged(func(core.StatusBar) {
+	stopStatus := explorer.OnStatusChanged(func(core.StatusBar) {
 		glib.IdleAdd(func() {
 			if explorer == a.explorer {
 				a.refreshSummary()
 			}
 		})
 	})
+	// Photo metadata arrives after a listing is shown; apply it on the main
+	// loop, where applyMetadata drops anything not for the shown listing.
+	stopMetadata := explorer.OnMetadataChanged(func(update core.MetadataUpdate) {
+		glib.IdleAdd(func() {
+			if explorer == a.explorer {
+				a.applyMetadata(update.Changed)
+			}
+		})
+	})
+	a.unsubscribe = func() { stopStatus(); stopMetadata() }
 }
 
 func (a *app) refreshSummary() {

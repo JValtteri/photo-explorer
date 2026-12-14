@@ -160,6 +160,7 @@ func (e *Explorer) CanUp() bool {
 }
 
 func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([]Entry, error) {
+	e.publishMu.Lock()
 	e.mu.Lock()
 	oldFolder := e.folder
 	if e.listStop != nil {
@@ -170,17 +171,27 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 	listCtx, cancel := context.WithCancel(ctx)
 	e.listStop = cancel
 	e.mu.Unlock()
-	defer cancel()
+	e.publishMu.Unlock()
 
-	entries, err := e.ListFolder(listCtx, folder)
+	// The listing returns file fields at once, plus any cached Photo
+	// metadata; the rest is read in the background by streamMetadata.
+	infos, entries, err := e.listEntries(listCtx, folder)
+	var pending []FileInfo
+	if err == nil {
+		pending = e.pendingMetadata(infos, entries)
+		classifyEntries(entries)
+		entries = SortEntries(entries, e.CurrentSort())
+	}
 
 	e.mu.Lock()
 	if e.listGen != gen {
 		e.mu.Unlock()
+		cancel()
 		return nil, context.Canceled
 	}
 	if err != nil {
 		e.mu.Unlock()
+		cancel()
 		return nil, err
 	}
 	rejected := false
@@ -216,15 +227,31 @@ func (e *Explorer) runList(ctx context.Context, folder string, mode listMode) ([
 	}
 	if rejected {
 		e.mu.Unlock()
+		cancel()
 		return nil, context.Canceled
 	}
 	e.entries = append([]Entry(nil), entries...)
 	e.folderIsPhoto = folderHasPhotoMetadata(entries)
+	e.status = ""
 	e.selection = nil
 	e.folderCounts[folder] = len(entries)
 	newFolder := e.folder
 	result := e.entriesCopyLocked()
+	previous, done := e.metaDone, make(chan struct{})
+	e.metaDone = done
 	e.mu.Unlock()
+
+	if len(pending) > 0 {
+		go e.streamMetadata(listCtx, cancel, gen, pending, previous, done)
+	} else {
+		cancel()
+		go func() {
+			if previous != nil {
+				<-previous
+			}
+			close(done)
+		}()
+	}
 
 	e.applyFolderSizeNavigation(oldFolder, newFolder, ctx)
 	return result, nil

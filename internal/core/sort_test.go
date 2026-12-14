@@ -54,6 +54,8 @@ func TestExplorerFieldHeaderCyclesAscendingDescendingAndDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
+	entries = explorer.Entries()
 	if got, want := names(entries), []string{"Folder", "a.txt", "m.txt", "z.txt"}; !equalStrings(got, want) {
 		t.Fatalf("default order: got %v, want %v", got, want)
 	}
@@ -124,6 +126,7 @@ func TestExplorerSortsCanonicalNumericValues(t *testing.T) {
 	if _, err := explorer.Open(ctx, "/p"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
 	if err := explorer.ClickFieldHeader(ctx, core.ExposureTimeField); err != nil {
 		t.Fatalf("sort Exposure Time: %v", err)
 	}
@@ -165,6 +168,7 @@ func TestExplorerPlacesMissingValuesLastInBothDirections(t *testing.T) {
 	if _, err := explorer.Open(ctx, "/p"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
 	if err := explorer.ClickFieldHeader(ctx, core.ISOField); err != nil {
 		t.Fatalf("sort ISO ascending: %v", err)
 	}
@@ -209,6 +213,8 @@ func TestExplorerRestoresPersistedSortOnRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	waitMetadata(t, explorer)
+	entries = explorer.Entries()
 	if got, want := names(entries), []string{"Folder", "low.jpg", "high.jpg", "missing.jpg"}; !equalStrings(got, want) {
 		t.Errorf("restored ascending sort: got %v, want %v", got, want)
 	}
