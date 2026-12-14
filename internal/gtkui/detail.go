@@ -285,6 +285,9 @@ func (a *app) showRows(entries []core.Entry) {
 	if samePlace {
 		scrollTo = vadj.Value()
 	}
+	if len(paths) == 0 {
+		a.dropListFocus()
+	}
 	a.splices++
 	a.model.Splice(0, a.model.NItems(), paths)
 	for i, p := range paths {
@@ -295,4 +298,20 @@ func (a *app) showRows(entries []core.Entry) {
 	vadj.SetValue(scrollTo)
 	// The list may clamp the value before it has laid out the new rows.
 	glib.IdleAdd(func() { vadj.SetValue(scrollTo) })
+}
+
+// dropListFocus clears the keyboard focus when it is on a list row that an
+// empty listing is about to destroy (ticket 45). An empty list cannot take
+// the focus back, so GTK 4.18 moves it Tab-forward from the window, often
+// onto a selectable preview label; gtk_label_grab_focus then checks the old
+// focus after the window dropped its last reference to the destroyed row,
+// a use-after-free that logs a gtk_widget_is_ancestor critical.
+func (a *app) dropListFocus() {
+	focus := a.win.Focus()
+	if focus == nil {
+		return
+	}
+	if w := gtk.BaseWidget(focus); widgetID(focus) == widgetID(a.view) || w.IsAncestor(a.view) {
+		a.win.SetFocus(nil)
+	}
 }

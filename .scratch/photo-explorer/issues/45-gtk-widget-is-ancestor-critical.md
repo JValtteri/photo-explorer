@@ -4,9 +4,12 @@
 
 **Blocked by:** none.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Find the cause. A `G_DEBUG=fatal-criticals` run under gdb, or bisecting the smoke steps, shows which call it is. Write the cause here.
-- [ ] Fix it, so that repeated smoke runs log no `gtk_widget_is_ancestor`.
+- [x] Find the cause. A `G_DEBUG=fatal-criticals` run under gdb, or bisecting the smoke steps, shows which call it is. Write the cause here.
+  - Cause: the smoke's Copy + Paste step opens the empty Folder `sub` while a list row has the keyboard focus. The splice destroys every row. An empty list cannot take the focus, so after the next paint GtkWindow moves the focus Tab-forward from the window (`maybe_unset_focus_and_default`), and it lands on a selectable value label in the preview. `gtk_label_grab_focus` (gtklabel.c:1726, GTK 4.18.6) keeps the old focus, the destroyed row, as `prev_focus`. Setting the new focus drops the window's last reference to that row, and then the label calls `gtk_widget_is_ancestor(prev_focus, label)` on the freed row. That is a GTK use-after-free. It is intermittent because it depends on when the frame clock paints.
+- [x] Fix it, so that repeated smoke runs log no `gtk_widget_is_ancestor`.
 
 ## Comments
+
+- Fixed in `showRows` (detail.go). Before a listing that leaves the list empty, `dropListFocus` clears the window focus if it is in the list, so no destroyed row is the focus widget and GTK's Tab-forward fallback never runs. Before the fix it reproduced in 1 of 3 plain smoke runs and in 2 gdb runs. After it, 12 smoke runs in a row passed with no critical.
