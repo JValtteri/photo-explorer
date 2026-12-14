@@ -50,9 +50,12 @@ type app struct {
 	locEntry          *gtk.Entry
 
 	// Status bar (status.go).
-	message     *gtk.Label // last action or error
-	summary     *gtk.Label // core.StatusSummary
-	unsubscribe func()
+	message       *gtk.Label // last action or error
+	fileStatus    bool       // message is about the selection or the Folder
+	metaStatus    string     // core's photo-details summary last shown
+	lastSelection []string   // sorted selected Paths, to see real changes
+	summary       *gtk.Label // core.StatusSummary
+	unsubscribe   func()
 
 	// Detail view (detail.go).
 	model   *gtk.StringList

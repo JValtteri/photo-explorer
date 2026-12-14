@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -56,8 +57,11 @@ func TestExplorerClassifiesPhotoFolderAndReportsUnreadablePhotoInStatus(t *testi
 	if !photoFolder {
 		t.Error("Folder should be a Photo Folder when one Photo yields metadata")
 	}
-	if got := explorer.Status(); !strings.Contains(got, "bad.jpg") || !strings.Contains(got, "corrupt image") {
-		t.Errorf("Status: got %q, want a non-modal message about bad.jpg", got)
+	if got := explorer.Status(); got != "Couldn't read photo details for 1 file" {
+		t.Errorf("Status: got %q, want a one-line summary", got)
+	}
+	if got := explorer.MetadataProblems(); len(got) != 1 || !strings.Contains(got[0], "bad.jpg") || !strings.Contains(got[0], "corrupt image") {
+		t.Errorf("MetadataProblems: got %q, want the full text about bad.jpg", got)
 	}
 
 	plain := mustExplorer(t, files, core.WithMetadataReader(metadataReaderFunc(func(context.Context, core.FileInfo) (core.Metadata, error) {
@@ -230,4 +234,44 @@ type countingReader struct{ calls int }
 func (r *countingReader) Read(context.Context, core.FileInfo) (core.Metadata, error) {
 	r.calls++
 	return core.Metadata{Camera: "Canon EOS R6"}, nil
+}
+
+// Photos without Photo metadata are not failures, and real failures are
+// summarised in one line, with the full text kept for the log.
+func TestStatusIgnoresMissingMetadataAndSummarisesReadErrors(t *testing.T) {
+	files := &testFS{flat: []core.FileInfo{
+		{Name: "shot.png", Path: "/p/shot.png", Size: 1},
+		{Name: "plain.jpg", Path: "/p/plain.jpg", Size: 1},
+		{Name: "bad1.jpg", Path: "/p/bad1.jpg", Size: 1},
+		{Name: "bad2.jpg", Path: "/p/bad2.jpg", Size: 1},
+	}}
+	failing := map[string]bool{}
+	reader := metadataReaderFunc(func(_ context.Context, file core.FileInfo) (core.Metadata, error) {
+		if failing[file.Name] {
+			return core.Metadata{}, errors.New("corrupt image\nsecond line")
+		}
+		return core.Metadata{}, fmt.Errorf("%s: %w", file.Name, core.ErrNoPhotoMetadata)
+	})
+	explorer := mustExplorer(t, files, core.WithMetadataReader(reader))
+	if _, err := explorer.ListFolder(context.Background(), "/p"); err != nil {
+		t.Fatalf("ListFolder: %v", err)
+	}
+	if got := explorer.Status(); got != "" {
+		t.Errorf("Status with only metadata-free Photos: %q, want none", got)
+	}
+	if got := explorer.MetadataProblems(); len(got) != 0 {
+		t.Errorf("MetadataProblems: %q, want none", got)
+	}
+
+	failing["bad1.jpg"], failing["bad2.jpg"] = true, true
+	explorer = mustExplorer(t, files, core.WithMetadataReader(reader))
+	if _, err := explorer.ListFolder(context.Background(), "/p"); err != nil {
+		t.Fatalf("ListFolder: %v", err)
+	}
+	if got := explorer.Status(); got != "Couldn't read photo details for 2 files" {
+		t.Errorf("Status: %q, want a one-line summary of 2 files", got)
+	}
+	if got := explorer.MetadataProblems(); len(got) != 2 {
+		t.Errorf("MetadataProblems: %q, want 2", got)
+	}
 }

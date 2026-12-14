@@ -33,7 +33,9 @@ func (a *app) buildDetail() gtk.Widgetter {
 	a.model = gtk.NewStringList(nil)
 	a.sel = gtk.NewMultiSelection(a.model)
 	a.sel.ConnectSelectionChanged(func(_, _ uint) {
-		a.explorer.SetSelection(a.selectedPaths())
+		paths := a.selectedPaths()
+		a.explorer.SetSelection(paths)
+		a.selectionChanged(paths)
 		a.focusPreview()
 		a.updateActions()
 	})
@@ -84,7 +86,7 @@ func (a *app) launch(p string) {
 	launcher := gtk.NewFileLauncher(a.fs.file(p))
 	launcher.Launch(a.ctx, &a.win.Window, func(res gio.AsyncResulter) {
 		if err := launcher.LaunchFinish(res); err != nil {
-			a.setStatus("open " + p + ": " + err.Error())
+			a.setFileStatus("open " + p + ": " + err.Error())
 		}
 	})
 }
@@ -196,7 +198,7 @@ func (a *app) show(entries []core.Entry) {
 	a.explorer.SetSelection(a.selectedPaths())
 	a.refreshNavigation()
 	a.syncTree()
-	a.setStatus(a.explorer.Status())
+	a.showMetadataStatus(true)
 	a.refreshSummary()
 	a.updateActions()
 	if hook := a.afterShow; hook != nil {
@@ -218,7 +220,7 @@ func (a *app) applyMetadata(changed []string) {
 	}
 	a.syncColumns()
 	a.showRows(latest)
-	a.setStatus(a.explorer.Status())
+	a.showMetadataStatus(false)
 	if slices.ContainsFunc(a.selectedPaths(), func(p string) bool { return slices.Contains(changed, p) }) {
 		a.focusPreview()
 	}

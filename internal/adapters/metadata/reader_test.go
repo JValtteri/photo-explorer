@@ -1,7 +1,12 @@
 package metadata_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -252,13 +257,80 @@ func (f *countingFallback) Read(context.Context, core.FileInfo) (core.Metadata, 
 
 func TestReaderLeavesFieldsBlankForUnsupportedCorruptAndEmbeddedPreviewEXIF(t *testing.T) {
 	reader := metadata.New(localfs.New())
-	for _, name := range []string{"notes.txt", "corrupt.jpg", "plain.jpg", "preview-only.jpg"} {
-		got, err := reader.Read(context.Background(), fixture(name))
+	for _, tc := range []struct {
+		name       string
+		noMetadata bool
+	}{
+		{"notes.txt", false},
+		{"corrupt.jpg", false},
+		{"plain.jpg", true},
+		{"preview-only.jpg", true},
+	} {
+		got, err := reader.Read(context.Background(), fixture(tc.name))
 		if err == nil {
-			t.Errorf("%s: got no error, want a graceful failure", name)
+			t.Errorf("%s: got no error, want a graceful failure", tc.name)
+		}
+		if errors.Is(err, core.ErrNoPhotoMetadata) != tc.noMetadata {
+			t.Errorf("%s: error %v, want ErrNoPhotoMetadata=%v", tc.name, err, tc.noMetadata)
 		}
 		if got.HasPhotoValues() {
-			t.Errorf("%s: got Photo Metadata Fields: %+v", name, got)
+			t.Errorf("%s: got Photo Metadata Fields: %+v", tc.name, got)
 		}
 	}
+}
+
+// A PNG or JPEG without EXIF is a Photo without Photo metadata, not a read
+// error, with or without LibRaw in the build.
+func TestReaderReportsEXIFLessPhotosAsNoPhotoMetadata(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	var pngData, jpegData bytes.Buffer
+	if err := png.Encode(&pngData, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(&jpegData, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	fallbacks := map[string]metadata.Option{
+		"no LibRaw": metadata.WithRawFallback(errFallback{metadata.ErrLibRawUnavailable}),
+		"not RAW":   metadata.WithRawFallback(errFallback{metadata.ErrNotRAW}),
+		"no values": metadata.WithRawFallback(fakeFallback{}),
+		"default":   func(*metadata.Reader) {},
+	}
+	for label, option := range fallbacks {
+		for name, data := range map[string][]byte{"shot.png": pngData.Bytes(), "plain.jpg": jpegData.Bytes()} {
+			files := &recordingFS{data: map[string][]byte{name: data}}
+			info := files.info(name, data)
+			files.infos = map[string]core.FileInfo{info.Path: info}
+			got, err := metadata.New(files, option).Read(context.Background(), info)
+			if !errors.Is(err, core.ErrNoPhotoMetadata) {
+				t.Errorf("%s, %s: error %v, want ErrNoPhotoMetadata", label, name, err)
+			}
+			if got.HasPhotoValues() {
+				t.Errorf("%s, %s: got Photo Metadata Fields %+v", label, name, got)
+			}
+		}
+	}
+}
+
+// A RAW Photo that LibRaw would have read is still a read error when this
+// build has no LibRaw.
+func TestReaderKeepsMissingLibRawAsErrorForRAWWithoutEXIF(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	files := &recordingFS{data: map[string][]byte{"odd.CR2": data.Bytes()}}
+	info := files.info("odd.CR2", data.Bytes())
+	files.infos = map[string]core.FileInfo{info.Path: info}
+	_, err := metadata.New(files, metadata.WithRawFallback(errFallback{metadata.ErrLibRawUnavailable})).Read(context.Background(), info)
+	if err == nil || errors.Is(err, core.ErrNoPhotoMetadata) {
+		t.Errorf("error %v, want a read error", err)
+	}
+}
+
+type errFallback struct{ err error }
+
+func (f errFallback) Read(context.Context, core.FileInfo) (core.Metadata, error) {
+	return core.Metadata{}, f.err
 }

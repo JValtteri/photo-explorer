@@ -122,7 +122,9 @@ func (a *app) runSmoke() {
 				a.smokeTree(fail, func() {
 					a.smokePreview(fail, func() {
 						a.smokePrefs(fail, func() {
-							a.smokePolish(fail, func() { a.smokeOps(fail, func() { a.smokeLocationSwitch(fail, a.smokeFinish) }) })
+							a.smokePolish(fail, func() {
+								a.smokeStatus(fail, func() { a.smokeOps(fail, func() { a.smokeLocationSwitch(fail, a.smokeFinish) }) })
+							})
 						})
 					})
 				})

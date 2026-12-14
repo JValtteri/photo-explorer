@@ -71,7 +71,12 @@ func TestExplorerReadsFixtureMetadataThroughBothAdapters(t *testing.T) {
 			t.Error("Non-photo file should have blank Photo Metadata Fields")
 		}
 	}
-	if status := explorer.Status(); !strings.Contains(status, "corrupt.jpg") {
-		t.Errorf("Status: got %q, want a non-modal message naming corrupt.jpg", status)
+	// Only corrupt.jpg is a read error; plain.jpg and preview-only.jpg
+	// simply have no Photo metadata.
+	if status := explorer.Status(); status != "Couldn't read photo details for 1 file" {
+		t.Errorf("Status: got %q, want a one-line summary of corrupt.jpg", status)
+	}
+	if problems := explorer.MetadataProblems(); len(problems) != 1 || !strings.Contains(problems[0], "corrupt.jpg") {
+		t.Errorf("MetadataProblems: got %q, want only corrupt.jpg", problems)
 	}
 }

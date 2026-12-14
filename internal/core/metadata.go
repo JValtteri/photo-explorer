@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -30,6 +31,11 @@ const (
 	ApertureField     MetadataField = "Aperture"
 	ResolutionField   MetadataField = "Resolution"
 )
+
+// ErrNoPhotoMetadata means a Photo was read but carries no Photo Metadata
+// Fields, such as a PNG or a JPEG without EXIF. It is not a read error: the
+// blank columns already say it, so it is never reported as a status message.
+var ErrNoPhotoMetadata = errors.New("no Photo metadata found")
 
 // AllMetadataFields lists the catalog in the order given by the spec.
 var AllMetadataFields = []MetadataField{

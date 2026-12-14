@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"strings"
 )
 
 // maxMetadataBatch caps how many read results are merged into one
@@ -23,9 +22,12 @@ type MetadataUpdate struct {
 	// Changed holds the Paths of Entries whose values changed in this batch,
 	// including Folder Entries reclassified as Photo Folders.
 	Changed []string
-	// Status is the non-modal metadata failure message so far, as returned
+	// Status is the one-line metadata failure summary so far, as returned
 	// by Explorer.Status.
 	Status string
+	// Problems holds the full text of the read failures in this batch only,
+	// so each failure can be logged once.
+	Problems []string
 	// ProfileChanged is set on the one update that turned the Folder into a
 	// Photo Folder, so CurrentProfile and VisibleFields now differ.
 	ProfileChanged bool
@@ -104,7 +106,6 @@ func (e *Explorer) streamMetadata(ctx context.Context, cancel context.CancelFunc
 		}
 		close(done)
 	}()
-	var problems []string
 	for {
 		read, ok := <-results
 		batch := []MetadataRead{read}
@@ -125,7 +126,7 @@ func (e *Explorer) streamMetadata(ctx context.Context, cancel context.CancelFunc
 				break drain
 			}
 		}
-		if !e.publishMetadata(gen, batch, &problems, finished) || finished {
+		if !e.publishMetadata(gen, batch, finished) || finished {
 			return
 		}
 	}
@@ -133,7 +134,7 @@ func (e *Explorer) streamMetadata(ctx context.Context, cancel context.CancelFunc
 
 // publishMetadata merges one batch into the current Entries, re-sorts them
 // and notifies listeners. It reports false when listing gen is stale.
-func (e *Explorer) publishMetadata(gen uint64, batch []MetadataRead, problems *[]string, done bool) bool {
+func (e *Explorer) publishMetadata(gen uint64, batch []MetadataRead, done bool) bool {
 	e.publishMu.Lock()
 	defer e.publishMu.Unlock()
 	e.mu.Lock()
@@ -143,12 +144,14 @@ func (e *Explorer) publishMetadata(gen uint64, batch []MetadataRead, problems *[
 	}
 	entries := append([]Entry(nil), e.entries...)
 	changed := make(map[string]bool)
+	var problems []string
 	for _, read := range batch {
 		if errors.Is(read.Err, context.Canceled) {
 			continue
 		}
-		*problems = append(*problems, applyReads(entries, []MetadataRead{read}, changed)...)
+		problems = append(problems, applyReads(entries, []MetadataRead{read}, changed)...)
 	}
+	e.problems = append(e.problems, problems...)
 	profileChanged := false
 	if !e.folderIsPhoto && folderHasPhotoMetadata(entries) {
 		profileChanged = true
@@ -161,12 +164,12 @@ func (e *Explorer) publishMetadata(gen uint64, batch []MetadataRead, problems *[
 		classifyEntries(entries)
 	}
 	e.entries = SortEntries(entries, e.prefs.Sort)
-	e.status = strings.Join(*problems, "; ")
 	e.refreshSelectionLocked()
 	update := MetadataUpdate{
 		Folder:         e.folder,
 		Entries:        e.entriesCopyLocked(),
-		Status:         e.status,
+		Status:         metadataStatus(len(e.problems)),
+		Problems:       problems,
 		ProfileChanged: profileChanged,
 		Done:           done,
 	}

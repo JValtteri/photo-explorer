@@ -2,6 +2,8 @@ package gtkui
 
 import (
 	"log"
+	"slices"
+	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -16,6 +18,10 @@ func (a *app) buildStatusBar() gtk.Widgetter {
 	a.message.SetXAlign(0)
 	a.message.SetHExpand(true)
 	a.message.SetEllipsize(3) // PANGO_ELLIPSIZE_END
+	a.message.SetSingleLineMode(true)
+	// The label may shrink to nothing and ellipsize; a long message never
+	// widens the window or grows the bar.
+	a.message.SetWidthChars(1)
 	a.summary = gtk.NewLabel("")
 	a.summary.SetXAlign(1)
 	bar := gtk.NewBox(gtk.OrientationHorizontal, 12)
@@ -49,6 +55,11 @@ func (a *app) watchStatus() {
 	stopMetadata := explorer.OnMetadataChanged(func(update core.MetadataUpdate) {
 		glib.IdleAdd(func() {
 			if explorer == a.explorer {
+				// Each failure is in exactly one update: log it once here,
+				// while the status bar shows only core's summary.
+				for _, problem := range update.Problems {
+					log.Print("photo details: ", problem)
+				}
 				a.applyMetadata(update.Changed)
 			}
 		})
@@ -60,9 +71,67 @@ func (a *app) refreshSummary() {
 	a.summary.SetText(a.explorer.StatusSummary().Text)
 }
 
+// setStatus shows the last action or error. The text is folded onto one
+// line, and is logged only when it changes.
 func (a *app) setStatus(s string) {
+	a.fileStatus = false
+	a.metaStatus = ""
+	a.showMessage(s)
+}
+
+// setFileStatus shows a message about the selected Entries or the shown
+// Folder; it clears when the selection or the Folder changes.
+func (a *app) setFileStatus(s string) {
+	a.setStatus(s)
+	a.fileStatus = s != ""
+}
+
+// showMetadataStatus shows core's photo-details summary for the listing on
+// screen. With force unset it only shows a summary that changed, so a
+// message cleared by a selection change stays cleared until there is news.
+func (a *app) showMetadataStatus(force bool) {
+	s := a.explorer.Status()
+	if !force && s == a.metaStatus {
+		return
+	}
+	a.setFileStatus(s)
+	a.metaStatus = s
+}
+
+// selectionChanged clears a message about a file when the user selected
+// other Entries. A model rebuilt with the same selection, as a metadata
+// update or a refresh does, keeps it.
+func (a *app) selectionChanged(paths []string) {
+	paths = slices.Sorted(slices.Values(paths))
+	if slices.Equal(paths, a.lastSelection) {
+		return
+	}
+	a.lastSelection = paths
+	a.clearFileStatus()
+}
+
+// clearFileStatus clears a message about a file once the selection or the
+// Folder changed; other messages stay.
+func (a *app) clearFileStatus() {
+	if a.fileStatus {
+		a.fileStatus = false
+		a.showMessage("")
+	}
+}
+
+func (a *app) showMessage(s string) {
+	s = oneLine(s)
+	if s == a.message.Text() {
+		return
+	}
 	a.message.SetText(s)
 	if s != "" {
 		log.Print("status: ", s)
 	}
+}
+
+// oneLine folds a message onto a single line, as error texts joined by
+// errors.Join span several.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }

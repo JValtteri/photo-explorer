@@ -180,3 +180,9 @@ func TestRendererEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestOneLineFoldsMessages(t *testing.T) {
+	if got := oneLine("read a.CR2: parse EXIF\nLibRaw unavailable\n"); got != "read a.CR2: parse EXIF LibRaw unavailable" {
+		t.Errorf("oneLine = %q", got)
+	}
+}

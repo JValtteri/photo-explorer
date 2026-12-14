@@ -197,8 +197,15 @@ func TestNavigationReturnsFileFieldsBeforePhotoMetadataArrives(t *testing.T) {
 		t.Errorf("changed Paths %v should include the read Photo and the reclassified Folder", changed)
 	}
 	last := updates[len(updates)-1]
-	if !strings.Contains(last.Status, "bad.jpg") || !strings.Contains(last.Status, "corrupt image") {
-		t.Errorf("final update status %q should report bad.jpg", last.Status)
+	if last.Status != "Couldn't read photo details for 1 file" {
+		t.Errorf("final update status %q should summarise the one failure", last.Status)
+	}
+	var logged []string
+	for _, update := range updates {
+		logged = append(logged, update.Problems...)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "bad.jpg") || !strings.Contains(logged[0], "corrupt image") {
+		t.Errorf("update Problems %q should carry bad.jpg's failure exactly once", logged)
 	}
 	if got := entryByName(t, last.Entries, "good.jpg").Metadata.Camera; got != "Canon EOS R6" {
 		t.Errorf("final update Camera: got %q", got)
@@ -209,8 +216,8 @@ func TestNavigationReturnsFileFieldsBeforePhotoMetadataArrives(t *testing.T) {
 	if explorer.CurrentProfile() != core.PhotoFolderProfile || !explorer.IsPhotoFolder() {
 		t.Errorf("after metadata: profile %v, want Photo Folder", explorer.CurrentProfile())
 	}
-	if !strings.Contains(explorer.Status(), "bad.jpg") {
-		t.Errorf("Status after metadata: %q", explorer.Status())
+	if got := explorer.MetadataProblems(); len(got) != 1 || !strings.Contains(got[0], "bad.jpg") {
+		t.Errorf("MetadataProblems after metadata: %q", got)
 	}
 	if got := entryByName(t, explorer.Entries(), "good.jpg").Metadata.Camera; got != "Canon EOS R6" {
 		t.Errorf("Entries after metadata: Camera %q", got)

@@ -2,8 +2,8 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 )
@@ -17,7 +17,7 @@ type Explorer struct {
 	prefs    Preferences
 
 	mu            sync.RWMutex
-	status        string
+	problems      []string
 	folder        string
 	folderIsPhoto bool
 	entries       []Entry
@@ -67,7 +67,9 @@ func (e *Explorer) ListFolder(ctx context.Context, folder string) ([]Entry, erro
 	}
 	if e.metadata != nil {
 		problems := applyReads(entries, e.metadata.Load(ctx, infos), nil)
-		e.setStatus(strings.Join(problems, "; "))
+		e.mu.Lock()
+		e.problems = problems
+		e.mu.Unlock()
 	}
 	photoFolder := classifyEntries(entries)
 	e.mu.Lock()
@@ -112,8 +114,9 @@ func (e *Explorer) listEntries(ctx context.Context, folder string) ([]FileInfo, 
 }
 
 // applyReads merges metadata results into the matching Entries and returns
-// problems extended with one message per failed read. When changed is not
-// nil, the Paths of Entries that gained values are added to it.
+// one message per failed read. A Photo without Photo metadata is not a
+// failure: its blank Fields already say so. When changed is not nil, the
+// Paths of Entries that gained values are added to it.
 func applyReads(entries []Entry, reads []MetadataRead, changed map[string]bool) []string {
 	byPath := make(map[string]int, len(entries))
 	for i, entry := range entries {
@@ -123,6 +126,9 @@ func applyReads(entries []Entry, reads []MetadataRead, changed map[string]bool) 
 	for _, read := range reads {
 		index, ok := byPath[read.File.Path]
 		if !ok {
+			continue
+		}
+		if errors.Is(read.Err, ErrNoPhotoMetadata) {
 			continue
 		}
 		if read.Err != nil {
@@ -176,16 +182,30 @@ func mergePhotoMetadata(base, photo Metadata) Metadata {
 	return base
 }
 
-func (e *Explorer) setStatus(status string) {
-	e.mu.Lock()
-	e.status = status
-	e.mu.Unlock()
-}
-
-// Status returns a non-modal status message for the last Folder listing, such
-// as an unreadable Photo. It is empty when nothing went wrong.
+// Status returns a one-line, non-modal status message for the last Folder
+// listing, such as "Couldn't read photo details for 2 files". It is empty
+// when every Photo was read; Photos without Photo metadata do not count.
+// MetadataProblems has the full text.
 func (e *Explorer) Status() string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.status
+	return metadataStatus(len(e.problems))
+}
+
+// MetadataProblems returns one message per Photo of the last Folder listing
+// whose metadata could not be read, in the order they were read.
+func (e *Explorer) MetadataProblems() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return append([]string(nil), e.problems...)
+}
+
+func metadataStatus(failed int) string {
+	switch failed {
+	case 0:
+		return ""
+	case 1:
+		return "Couldn't read photo details for 1 file"
+	}
+	return fmt.Sprintf("Couldn't read photo details for %d files", failed)
 }

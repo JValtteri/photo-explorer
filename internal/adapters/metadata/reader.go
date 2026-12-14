@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/evanoberholster/imagemeta"
+
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -44,9 +46,10 @@ func New(files core.FileSystem, options ...Option) *Reader {
 var _ core.MetadataReader = (*Reader)(nil)
 
 // Read returns canonical Photo Metadata Fields. Common Entry fields come from
-// core.FileInfo and are deliberately not repeated here. An unsupported,
-// corrupt or metadata-free input returns an error and blank fields; the core
-// turns that into a non-modal status message.
+// core.FileInfo and are deliberately not repeated here. A Photo without any
+// Photo metadata, EXIF-less PNGs and JPEGs included, returns an error
+// wrapping core.ErrNoPhotoMetadata; an unsupported or corrupt input returns
+// another error. Fields are blank in both cases.
 func (r *Reader) Read(ctx context.Context, file core.FileInfo) (core.Metadata, error) {
 	if err := ctx.Err(); err != nil {
 		return core.Metadata{}, err
@@ -73,6 +76,9 @@ func (r *Reader) Read(ctx context.Context, file core.FileInfo) (core.Metadata, e
 		if fallbackErr == nil && fallback.HasPhotoValues() {
 			return fallback, nil
 		}
+		if noEXIF(exifErr) && fallbackNotApplicable(file, fallbackErr) {
+			return core.Metadata{}, fmt.Errorf("%s: %w", file.Name, core.ErrNoPhotoMetadata)
+		}
 		if fallbackErr != nil {
 			return core.Metadata{}, fmt.Errorf("read metadata from %s: %w", file.Name, errors.Join(exifErr, fallbackErr))
 		}
@@ -80,9 +86,23 @@ func (r *Reader) Read(ctx context.Context, file core.FileInfo) (core.Metadata, e
 	}
 	merged := fillMissing(exif, fallback)
 	if !merged.HasPhotoValues() {
-		return core.Metadata{}, errors.New("no Photo metadata found")
+		return core.Metadata{}, fmt.Errorf("%s: %w", file.Name, core.ErrNoPhotoMetadata)
 	}
 	return merged, nil
+}
+
+// noEXIF reports whether the EXIF pass found a readable file without EXIF,
+// as a PNG screenshot is, rather than one it could not parse.
+func noEXIF(err error) bool {
+	return errors.Is(err, imagemeta.ErrNoExif)
+}
+
+// fallbackNotApplicable reports whether the normalised fallback had nothing
+// to say about file: it read no values, does not handle the type, or is a
+// LibRaw that is missing but would not have applied to a non-RAW Photo.
+func fallbackNotApplicable(file core.FileInfo, err error) bool {
+	return err == nil || errors.Is(err, ErrNotRAW) ||
+		(errors.Is(err, ErrLibRawUnavailable) && !core.IsRawName(file.Name))
 }
 
 // hasAllPhotoFields reports whether every field the fallback could fill is
