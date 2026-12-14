@@ -118,7 +118,11 @@ func (a *app) runSmoke() {
 			log.Printf("smoke: status bar ok (%q)", got)
 		}
 		a.smokeColumns(fail, func() {
-			a.smokeNavigation(fail, func() { a.smokeTree(fail, func() { a.smokePreview(fail, func() { a.smokeOps(fail, a.smokeFinish) }) }) })
+			a.smokeNavigation(fail, func() {
+				a.smokeTree(fail, func() {
+					a.smokePreview(fail, func() { a.smokePrefs(fail, func() { a.smokeOps(fail, a.smokeFinish) }) })
+				})
+			})
 		})
 	})
 }
@@ -220,14 +224,14 @@ func (a *app) smokeColumns(fail func(string, ...any), done func()) {
 	}
 	before := slices.Clone(fields())
 	steps = append(steps, func() {
-		a.chooser.checks[added].SetActive(true) // as a click on the check
+		a.chooser.rows[added].check.SetActive(true) // as a click on the check
 		if got := fields(); !slices.Equal(got, append(slices.Clone(before), added)) {
 			fail("chooser show %s: profile %v", added, got)
 		}
 		a.checkColumns(fail, "chooser show "+string(added))
 		next()
 	}, func() {
-		a.chooser.ups[added].Emit("clicked") // as a click on "Move left"
+		a.chooser.rows[added].up.Emit("clicked") // as a click on "Move left"
 		n := len(before)
 		if got := fields(); len(got) != n+1 || got[n-1] != added {
 			fail("chooser move %s left: %v", added, got)
@@ -271,7 +275,7 @@ func (a *app) smokeColumns(fail func(string, ...any), done func()) {
 		}
 		// Hide the added field again through a fresh chooser.
 		a.openChooser(hx, hy)
-		a.chooser.checks[added].SetActive(false)
+		a.chooser.rows[added].check.SetActive(false)
 		if got := fields(); !slices.Equal(got, before) {
 			fail("chooser hide %s: profile %v, want %v", added, got, before)
 		}

@@ -142,3 +142,22 @@ func TestStemLength(t *testing.T) {
 		}
 	}
 }
+
+func TestToggleFieldAndEditorOrder(t *testing.T) {
+	fields := []core.MetadataField{core.NameField, core.SizeField}
+	got, changed := toggleField(fields, core.ISOField, true)
+	if !changed || !slices.Equal(got, []core.MetadataField{core.NameField, core.SizeField, core.ISOField}) {
+		t.Fatalf("show: %v %v", got, changed)
+	}
+	got, changed = toggleField(fields, core.NameField, false)
+	if !changed || !slices.Equal(got, []core.MetadataField{core.SizeField}) || len(fields) != 2 {
+		t.Fatalf("hide: %v %v (input %v)", got, changed, fields)
+	}
+	if _, changed = toggleField(fields, core.SizeField, true); changed {
+		t.Fatal("showing a shown field changed the list")
+	}
+	order := editorOrder([]core.MetadataField{core.SizeField, core.NameField})
+	if len(order) != len(core.AllMetadataFields) || order[0] != core.SizeField || order[1] != core.NameField {
+		t.Fatalf("editor order %v", order)
+	}
+}

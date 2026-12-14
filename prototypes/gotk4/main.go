@@ -5,7 +5,7 @@
 // Files: shell.go (window, toolbar, breadcrumbs, shortcuts), tree.go (the
 // folder tree), detail.go (the ColumnView, icons, activation),
 // columns.go (profile columns, header sorting, column chooser, widths),
-// preview.go (the preview panel),
+// preview.go (the preview panel), prefs.go (the preferences window),
 // dnd.go (drag and drop),
 // ops.go (context menu, actions, file operations),
 // clipboard.go (copy/cut/paste), status.go (status bar), smoke.go (-smoke).
@@ -77,6 +77,10 @@ type app struct {
 
 	// Preview panel (preview.go).
 	pv previewUI
+
+	// Preferences window (prefs.go).
+	prefs    prefsUI
+	mainMenu *gtk.MenuButton
 
 	// Folder tree (tree.go).
 	paned         *gtk.Paned

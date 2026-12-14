@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -96,7 +97,24 @@ func (a *app) buildToolbar() gtk.Widgetter {
 	bar.Append(actionButton("user-trash-symbolic", "Move to Trash (Delete)", "trash"))
 	bar.Append(gtk.NewSeparator(gtk.OrientationVertical))
 	bar.Append(a.buildPreviewToggle())
+	bar.Append(a.buildMainMenu())
 	return bar
+}
+
+// buildMainMenu is the menu button at the right end of the toolbar.
+func (a *app) buildMainMenu() gtk.Widgetter {
+	prefs := gio.NewSimpleAction("preferences", nil)
+	prefs.ConnectActivate(func(*glib.Variant) { a.openPreferences() })
+	a.win.AddAction(prefs)
+	menu := gio.NewMenu()
+	menu.AppendItem(menuItem("Preferences", "preferences", "<Control>comma"))
+	b := gtk.NewMenuButton()
+	b.SetIconName("open-menu-symbolic")
+	b.SetTooltipText("Main menu")
+	b.AddCSSClass("flat")
+	b.SetMenuModel(menu)
+	a.mainMenu = b
+	return b
 }
 
 func (a *app) goBack()    { a.run("back", a.explorer.Back) }
@@ -250,6 +268,8 @@ func (a *app) onKey(keyval uint, state gdk.ModifierType) bool {
 		a.activateAction("new-folder")
 	case ctrl && shift && (keyval == gdk.KEY_F || keyval == gdk.KEY_f):
 		a.activateAction("new-file")
+	case ctrl && keyval == gdk.KEY_comma:
+		a.openPreferences()
 	case ctrl && keyval == gdk.KEY_l:
 		a.editLocation()
 	case ctrl && keyval == gdk.KEY_a:

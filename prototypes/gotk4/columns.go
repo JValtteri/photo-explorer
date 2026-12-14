@@ -211,20 +211,17 @@ func (a *app) buildHeaderMenu() {
 	a.view.AddController(click)
 }
 
-// chooser is the column chooser popover: one check per Metadata Field and
-// up/down buttons for the shown ones, all editing the profile that was in
-// view when it opened.
+// chooser is the column chooser popover: the field editor (fieldEditor)
+// for the profile that was in view when it opened.
 type chooser struct {
 	pop     *gtk.Popover
-	profile core.FolderProfile
-	checks  map[core.MetadataField]*gtk.CheckButton
-	ups     map[core.MetadataField]*gtk.Button
-	downs   map[core.MetadataField]*gtk.Button
+	profile fieldProfile
+	rows    map[core.MetadataField]fieldRow
 }
 
 func (a *app) openChooser(x, y float64) {
 	a.closeChooser()
-	c := &chooser{pop: gtk.NewPopover(), profile: a.shownProfile}
+	c := &chooser{pop: gtk.NewPopover(), profile: columnProfile(a.shownProfile)}
 	c.pop.SetParent(a.view)
 	rect := gdk.NewRectangle(int(x), int(y), 1, 1)
 	c.pop.SetPointingTo(&rect)
@@ -242,95 +239,100 @@ func (a *app) closeChooser() {
 	}
 }
 
-// fillChooser lists the shown fields in their order, then the hidden ones
-// in catalog order.
 func (a *app) fillChooser() {
 	c := a.chooser
-	fields := a.explorer.Profile(c.profile).Fields
-	c.checks = map[core.MetadataField]*gtk.CheckButton{}
-	c.ups = map[core.MetadataField]*gtk.Button{}
-	c.downs = map[core.MetadataField]*gtk.Button{}
-
 	box := gtk.NewBox(gtk.OrientationVertical, 2)
-	title := gtk.NewLabel(fmt.Sprintf("Columns — %s", c.profile))
+	title := gtk.NewLabel(fmt.Sprintf("Columns — %s", c.profile.folder))
 	title.AddCSSClass("heading")
 	title.SetXAlign(0)
 	box.Append(title)
+	var editor gtk.Widgetter
+	editor, c.rows = a.fieldEditor(c.profile)
+	box.Append(editor)
+	c.pop.SetChild(box)
+}
+
+// fieldRow is one Metadata Field in a field editor.
+type fieldRow struct {
+	check    *gtk.CheckButton
+	up, down *gtk.Button
+}
+
+// fieldEditor lists a profile's shown fields in their order, then the
+// hidden ones in catalog order: a check to show or hide each field and
+// up/down buttons to move the shown ones. The column chooser and the
+// preferences window both use it; edits go through core at once.
+func (a *app) fieldEditor(p fieldProfile) (*gtk.Box, map[core.MetadataField]fieldRow) {
+	fields := a.profileFields(p)
+	rows := map[core.MetadataField]fieldRow{}
+	upTip, downTip := "Move left", "Move right"
+	if p.preview {
+		upTip, downTip = "Move up", "Move down"
+	}
+	box := gtk.NewBox(gtk.OrientationVertical, 2)
+	for _, field := range editorOrder(fields) {
+		shown := core.FieldIndex(fields, field)
+		row := gtk.NewBox(gtk.OrientationHorizontal, 2)
+		check := gtk.NewCheckButtonWithLabel(string(field))
+		check.SetActive(shown >= 0)
+		check.SetHExpand(true)
+		// Columns keep one field so the header stays there to right-click;
+		// the preview may show none.
+		check.SetSensitive(!(shown >= 0 && len(fields) == 1 && !p.preview))
+		check.ConnectToggled(func() { a.setFieldShown(p, field, check.Active()) })
+		up := gtk.NewButtonFromIconName("go-up-symbolic")
+		up.AddCSSClass("flat")
+		up.SetTooltipText(upTip)
+		up.SetSensitive(shown > 0)
+		up.ConnectClicked(func() { a.moveField(p, field, -1) })
+		down := gtk.NewButtonFromIconName("go-down-symbolic")
+		down.AddCSSClass("flat")
+		down.SetTooltipText(downTip)
+		down.SetSensitive(shown >= 0 && shown < len(fields)-1)
+		down.ConnectClicked(func() { a.moveField(p, field, 1) })
+		row.Append(check)
+		row.Append(up)
+		row.Append(down)
+		box.Append(row)
+		rows[field] = fieldRow{check, up, down}
+	}
+	return box, rows
+}
+
+// editorOrder is the shown fields, then the hidden ones in catalog order.
+func editorOrder(fields []core.MetadataField) []core.MetadataField {
 	order := slices.Clone(fields)
 	for _, f := range core.AllMetadataFields {
 		if !slices.Contains(order, f) {
 			order = append(order, f)
 		}
 	}
-	for _, field := range order {
-		shown := core.FieldIndex(fields, field)
-		row := gtk.NewBox(gtk.OrientationHorizontal, 2)
-		check := gtk.NewCheckButtonWithLabel(string(field))
-		check.SetActive(shown >= 0)
-		check.SetHExpand(true)
-		// Keep one column so the header stays there to right-click.
-		check.SetSensitive(!(shown >= 0 && len(fields) == 1))
-		check.ConnectToggled(func() { a.setFieldShown(field, check.Active()) })
-		up := gtk.NewButtonFromIconName("go-up-symbolic")
-		up.AddCSSClass("flat")
-		up.SetTooltipText("Move left")
-		up.SetSensitive(shown > 0)
-		up.ConnectClicked(func() { a.moveField(field, -1) })
-		down := gtk.NewButtonFromIconName("go-down-symbolic")
-		down.AddCSSClass("flat")
-		down.SetTooltipText("Move right")
-		down.SetSensitive(shown >= 0 && shown < len(fields)-1)
-		down.ConnectClicked(func() { a.moveField(field, 1) })
-		row.Append(check)
-		row.Append(up)
-		row.Append(down)
-		box.Append(row)
-		c.checks[field], c.ups[field], c.downs[field] = check, up, down
-	}
-	c.pop.SetChild(box)
+	return order
 }
 
-// setFieldShown adds a field at the end of the profile or removes it.
-func (a *app) setFieldShown(field core.MetadataField, shown bool) {
-	c := a.chooser
-	if c == nil {
-		return
-	}
-	fields := slices.Clone(a.explorer.Profile(c.profile).Fields)
+// toggleField returns fields with field appended or removed, and whether
+// that changed anything.
+func toggleField(fields []core.MetadataField, field core.MetadataField, shown bool) ([]core.MetadataField, bool) {
+	fields = slices.Clone(fields)
 	i := core.FieldIndex(fields, field)
 	switch {
 	case shown && i < 0:
-		fields = append(fields, field)
+		return append(fields, field), true
 	case !shown && i >= 0:
-		fields = slices.Delete(fields, i, i+1)
-	default:
-		return
+		return slices.Delete(fields, i, i+1), true
 	}
-	if err := a.explorer.SetProfileFields(a.ctx, c.profile, fields); err != nil {
-		a.setStatus("columns: " + err.Error())
-	}
-	a.afterChooserEdit()
+	return fields, false
 }
 
-func (a *app) moveField(field core.MetadataField, delta int) {
-	c := a.chooser
-	if c == nil {
+// setFieldShown adds a field at the end of a profile or removes it.
+func (a *app) setFieldShown(p fieldProfile, field core.MetadataField, shown bool) {
+	fields, changed := toggleField(a.profileFields(p), field, shown)
+	if !changed {
 		return
 	}
-	if err := a.explorer.MoveProfileField(a.ctx, c.profile, field, delta); err != nil {
-		a.setStatus("columns: " + err.Error())
-	}
-	a.afterChooserEdit()
+	a.fieldsEdited(p, a.setProfileFields(p, fields))
 }
 
-// afterChooserEdit applies the edit to the view and refills the chooser
-// once the clicked widget's signal handler has returned.
-func (a *app) afterChooserEdit() {
-	a.syncColumns()
-	c := a.chooser
-	glib.IdleAdd(func() {
-		if a.chooser == c {
-			a.fillChooser()
-		}
-	})
+func (a *app) moveField(p fieldProfile, field core.MetadataField, delta int) {
+	a.fieldsEdited(p, a.moveProfileField(p, field, delta))
 }
