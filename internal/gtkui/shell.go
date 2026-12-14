@@ -261,6 +261,18 @@ func (a *app) shortcuts() *gtk.EventControllerKey {
 	return keys
 }
 
+// escapeSelection clears the list selection when the focus is in the
+// list or the tree, so the status bar and preview show the Folder again.
+// Elsewhere Escape is left alone; the location field handles its own.
+func (a *app) escapeSelection() bool {
+	if pane := a.currentPane(); pane != 0 && pane != 1 {
+		return false
+	}
+	a.sel.UnselectAll()
+	a.clearFileStatus()
+	return true
+}
+
 // onKey handles one window-wide key press and reports whether it did.
 // File operations go through the window actions, so a disabled action
 // (Rename with two Entries selected) ignores its key.
@@ -303,6 +315,8 @@ func (a *app) onKey(keyval uint, state gdk.ModifierType) bool {
 		a.setPreviewOpen(!a.pv.box.Visible())
 	case keyval == gdk.KEY_F5:
 		a.run("refresh", a.explorer.Refresh)
+	case keyval == gdk.KEY_Escape && !ctrl && !shift && !alt:
+		return a.escapeSelection()
 	default:
 		return false
 	}

@@ -4,6 +4,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
@@ -69,7 +70,56 @@ func (a *app) smokeStatus(fail func(string, ...any), done func()) {
 		if a.message.Text() != a.explorer.Status() {
 			fail("Folder status %q, core says %q", a.message.Text(), a.explorer.Status())
 		}
+		a.smokeEscape(fail)
 		a.sel.UnselectAll()
 		done()
 	})
+}
+
+// smokeEscape checks ticket 39: Escape in the list or the tree clears the
+// selection and a file message, the status bar shows the Folder totals
+// again, and Escape in the location field leaves the selection alone.
+func (a *app) smokeEscape(fail func(string, ...any)) {
+	a.sel.UnselectAll()
+	folderSummary := a.explorer.StatusSummary().Text
+	escape := func(where string, focus func() bool) {
+		a.selectPaths(a.model.String(0), a.model.String(1))
+		if a.explorer.StatusSummary().Text == folderSummary {
+			fail("Escape (%s): selection summary same as Folder summary %q", where, folderSummary)
+		}
+		a.setFileStatus("x.jpg: a file message")
+		if !focus() {
+			fail("Escape (%s): could not focus", where)
+			return
+		}
+		handled := a.onKey(gdk.KEY_Escape, 0)
+		switch {
+		case !handled:
+			fail("Escape (%s): not handled", where)
+		case a.sel.Selection().Size() != 0:
+			fail("Escape (%s): %d rows still selected", where, a.sel.Selection().Size())
+		case a.message.Text() != "":
+			fail("Escape (%s): file message kept: %q", where, a.message.Text())
+		case a.explorer.StatusSummary().Text != folderSummary:
+			fail("Escape (%s): summary %q, want Folder totals %q", where, a.explorer.StatusSummary().Text, folderSummary)
+		default:
+			log.Printf("smoke: Escape in the %s clears the selection (%q)", where, folderSummary)
+		}
+	}
+	escape("list", a.view.GrabFocus)
+	if !a.treeScroll.Visible() {
+		a.setTreeVisible(true)
+		defer a.setTreeVisible(false)
+	}
+	escape("tree", a.treeView.GrabFocus)
+
+	a.selectPaths(a.model.String(0))
+	a.editLocation()
+	if a.onKey(gdk.KEY_Escape, 0) {
+		fail("Escape in the location field reached the selection")
+	}
+	if a.sel.Selection().Size() != 1 {
+		fail("Escape in the location field changed the selection")
+	}
+	a.showCrumbs()
 }
