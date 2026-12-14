@@ -2,9 +2,12 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+
+	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
 func TestSplitLocation(t *testing.T) {
@@ -93,6 +96,29 @@ func TestChooseDropAction(t *testing.T) {
 	for _, c := range cases {
 		if got := chooseDropAction(c.offered, c.internal); got != c.want {
 			t.Errorf("chooseDropAction(%v, %v) = %v, want %v", c.offered, c.internal, got, c.want)
+		}
+	}
+}
+
+func TestReorderMoves(t *testing.T) {
+	n, ty, s, m := core.NameField, core.TypeField, core.SizeField, core.ModifiedField
+	for _, tc := range [][2][]core.MetadataField{
+		{{n, ty, s, m}, {n, ty, s, m}},
+		{{n, ty, s, m}, {ty, n, s, m}},
+		{{n, ty, s, m}, {m, n, ty, s}},
+		{{n, ty, s, m}, {n, s, m, ty}},
+		{{n, ty, s, m}, {m, s, ty, n}},
+	} {
+		work := slices.Clone(tc[0])
+		for _, mv := range reorderMoves(tc[0], tc[1]) {
+			if mv.delta != -1 && mv.delta != 1 {
+				t.Fatalf("%v -> %v: step %+v is not a single move", tc[0], tc[1], mv)
+			}
+			i := slices.Index(work, mv.field)
+			work[i], work[i+mv.delta] = work[i+mv.delta], work[i]
+		}
+		if !slices.Equal(work, tc[1]) {
+			t.Errorf("%v -> %v: moves give %v", tc[0], tc[1], work)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/config"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -30,30 +32,48 @@ func (a *app) runSmoke() {
 		return
 	}
 
-	checkSort := func(field core.MetadataField, dir gtk.SortType, want core.SortDirection) {
-		a.view.SortByColumn(a.cols[field], dir)
-		expected := core.SortEntries(a.raw, core.SortState{Field: field, Direction: want})
+	a.checkColumns(fail, "start")
+	// SortByColumn stands in for a header click: GTK reports both as a new
+	// primary sort column, and the app hands the column to ClickFieldHeader.
+	click := func(field core.MetadataField) { a.view.SortByColumn(a.cols[field], gtk.SortAscending) }
+	checkSort := func(step string, field core.MetadataField, want core.SortDirection) {
+		st := a.explorer.CurrentSort()
 		got := make([]string, rows)
 		for i := range got {
 			got[i] = a.model.String(uint(i))
 		}
-		exp := make([]string, len(expected))
-		for i, e := range expected {
-			exp[i] = e.Path
+		var exp []string
+		for _, e := range a.explorer.Entries() {
+			exp = append(exp, e.Path)
 		}
-		if a.sort.Field != field || a.sort.Direction != want || !reflect.DeepEqual(got, exp) {
-			fail("sort %s/%v: state=%+v order mismatch", field, want, a.sort)
-			return
+		cvs := a.view.Sorter().Cast().(*gtk.ColumnViewSorter)
+		indicator := cvs.PrimarySortColumn()
+		switch {
+		case st.Direction != want || (want != core.SortDefault && st.Field != field):
+			fail("sort %s: core state %+v", step, st)
+		case !reflect.DeepEqual(got, exp):
+			fail("sort %s: list order differs from core", step)
+		case want == core.SortDefault && indicator != nil:
+			fail("sort %s: default order still shows an arrow on %s", step, indicator.ID())
+		case want != core.SortDefault && (indicator == nil || indicator.ID() != string(field) ||
+			(cvs.PrimarySortOrder() == gtk.SortDescending) != (want == core.SortDescending)):
+			fail("sort %s: header arrow does not match %+v", step, st)
+		default:
+			log.Printf("smoke: sort %s ok (first=%s)", step, got[0])
 		}
-		log.Printf("smoke: sort %s %v ok (first=%s)", field, want, got[0])
 	}
-	checkSort(core.NameField, gtk.SortDescending, core.SortDescending)
-	checkSort(core.SizeField, gtk.SortAscending, core.SortAscending)
-	checkSort(core.ModifiedField, gtk.SortDescending, core.SortDescending)
-	a.view.SortByColumn(nil, gtk.SortAscending)
-	if a.sort.Direction != core.SortDefault {
-		fail("clearing sort left %+v", a.sort)
-	}
+	click(core.NameField)
+	checkSort("Name ascending", core.NameField, core.SortAscending)
+	click(core.NameField)
+	checkSort("Name descending", core.NameField, core.SortDescending)
+	click(core.NameField)
+	checkSort("Name default", core.NameField, core.SortDefault)
+	click(core.SizeField)
+	checkSort("Size ascending", core.SizeField, core.SortAscending)
+	click(core.TypeField)
+	checkSort("Type ascending", core.TypeField, core.SortAscending)
+	click(core.TypeField)
+	checkSort("Type descending", core.TypeField, core.SortDescending)
 
 	a.sel.UnselectAll()
 	a.sel.SelectItem(0, false)
@@ -61,7 +81,7 @@ func (a *app) runSmoke() {
 	if n := len(a.selectedPaths()); n != 2 {
 		fail("multi-selection: want 2, got %d", n)
 	}
-	a.view.SortByColumn(a.cols[core.NameField], gtk.SortDescending)
+	click(core.NameField)
 	if n := len(a.selectedPaths()); n != 2 {
 		fail("selection lost across re-sort: %d", n)
 	}
@@ -96,7 +116,9 @@ func (a *app) runSmoke() {
 		} else {
 			log.Printf("smoke: status bar ok (%q)", got)
 		}
-		a.smokeNavigation(fail, func() { a.smokeTree(fail, a.smokeFinish) })
+		a.smokeColumns(fail, func() {
+			a.smokeNavigation(fail, func() { a.smokeTree(fail, a.smokeFinish) })
+		})
 	})
 }
 
@@ -125,6 +147,150 @@ func (a *app) smokeIcons(fail func(string, ...any)) {
 		fail("no Name cell shows an icon")
 	}
 	log.Printf("smoke: icons ok (%d content types, %d Name cells with icons)", len(a.icons), shown)
+}
+
+// checkColumns compares the columns with core's current profile: fields,
+// order and widths, numeric alignment and blank Metadata Fields.
+func (a *app) checkColumns(fail func(string, ...any), step string) {
+	want := a.explorer.VisibleFields()
+	var got []core.MetadataField
+	cols := a.view.Columns()
+	for i := uint(0); i < cols.NItems(); i++ {
+		col := cols.Item(i).Cast().(*gtk.ColumnViewColumn)
+		field := core.MetadataField(col.ID())
+		got = append(got, field)
+		if w := a.explorer.FieldWidth(field); col.FixedWidth() != w {
+			fail("%s: %s column width %d, core %d", step, field, col.FixedWidth(), w)
+		}
+	}
+	if !slices.Equal(got, want) || a.shownProfile != a.explorer.CurrentProfile() {
+		fail("%s: columns %v (%s), core %v (%s)", step, got, a.shownProfile, want, a.explorer.CurrentProfile())
+		return
+	}
+	cells := 0
+	for _, c := range a.cells {
+		e, ok := a.byPath[c.path]
+		if !ok {
+			continue
+		}
+		cells++
+		if text := e.Metadata.FieldText(c.field); c.label.Text() != text {
+			fail("%s: %s cell of %s shows %q, want %q", step, c.field, e.Name, c.label.Text(), text)
+		}
+		if right := c.label.XAlign() == 1; right != numericFields[c.field] {
+			fail("%s: %s cell xalign %v", step, c.field, c.label.XAlign())
+		}
+	}
+	log.Printf("smoke: columns %s ok (%s: %v, %d bound cells)", step, a.shownProfile, got, cells)
+}
+
+// smokeColumns checks the header hit-test, the column chooser (show, hide,
+// move), a header drag, a debounced width save, that a second Explorer on
+// the same configuration sees all of it, and an in-place refresh.
+func (a *app) smokeColumns(fail func(string, ...any), done func()) {
+	steps := []func(){}
+	next := func() {
+		step := steps[0]
+		steps = steps[1:]
+		glib.TimeoutAdd(150, func() bool { step(); return false })
+	}
+	profile := a.shownProfile
+	fields := func() []core.MetadataField { return a.explorer.Profile(profile).Fields }
+
+	header := gtk.BaseWidget(a.view.FirstChild())
+	hx, hy := float64(header.Width())/2, float64(header.Height())/2
+	if !a.isHeaderAt(hx, hy) || a.isHeaderAt(hx, float64(header.Height())+8) {
+		fail("header hit-test: header=%v row=%v", a.isHeaderAt(hx, hy), a.isHeaderAt(hx, float64(header.Height())+8))
+	}
+	a.openChooser(hx, hy)
+	if a.chooser == nil || !a.chooser.pop.Visible() {
+		fail("column chooser did not open")
+		done()
+		return
+	}
+	var added core.MetadataField
+	for _, f := range core.AllMetadataFields {
+		if !slices.Contains(fields(), f) {
+			added = f
+			break
+		}
+	}
+	before := slices.Clone(fields())
+	steps = append(steps, func() {
+		a.chooser.checks[added].SetActive(true) // as a click on the check
+		if got := fields(); !slices.Equal(got, append(slices.Clone(before), added)) {
+			fail("chooser show %s: profile %v", added, got)
+		}
+		a.checkColumns(fail, "chooser show "+string(added))
+		next()
+	}, func() {
+		a.chooser.ups[added].Emit("clicked") // as a click on "Move left"
+		n := len(before)
+		if got := fields(); len(got) != n+1 || got[n-1] != added {
+			fail("chooser move %s left: %v", added, got)
+		}
+		a.checkColumns(fail, "chooser move left")
+		next()
+	}, func() {
+		// A header drag: GTK moves the column itself.
+		second := a.shownFields[1]
+		a.view.InsertColumn(0, a.cols[second])
+		next()
+	}, func() {
+		if got := fields(); got[0] != before[1] || got[1] != before[0] {
+			fail("header drag: profile %v", got)
+		}
+		a.checkColumns(fail, "header drag")
+		a.view.InsertColumn(0, a.cols[before[0]]) // drag it back
+		next()
+	}, func() {
+		a.checkColumns(fail, "header drag back")
+		a.closeChooser()
+		a.column(core.TypeField).SetFixedWidth(a.explorer.FieldWidth(core.TypeField) + 37)
+		a.column(core.TypeField).SetFixedWidth(a.explorer.FieldWidth(core.TypeField) + 41)
+		glib.TimeoutAdd(widthSaveDelay+300, func() bool { next(); return false })
+	}, func() {
+		if w := a.column(core.TypeField).FixedWidth(); a.explorer.FieldWidth(core.TypeField) != w {
+			fail("width not saved: column %d, core %d", w, a.explorer.FieldWidth(core.TypeField))
+		} else {
+			log.Printf("smoke: width saved (%s %d)", core.TypeField, w)
+		}
+		restarted, err := core.NewExplorer(context.Background(), a.fs, core.WithConfiguration(config.NewXDG()))
+		switch {
+		case err != nil:
+			fail("restart: %v", err)
+		case restarted.CurrentSort() != a.explorer.CurrentSort():
+			fail("restart: sort %+v, live %+v", restarted.CurrentSort(), a.explorer.CurrentSort())
+		case !reflect.DeepEqual(restarted.Profile(profile), a.explorer.Profile(profile)):
+			fail("restart: profile %+v, live %+v", restarted.Profile(profile), a.explorer.Profile(profile))
+		default:
+			log.Printf("smoke: sort, fields and widths persist (%+v, %v)", restarted.CurrentSort(), restarted.Profile(profile).Fields)
+		}
+		// Hide the added field again through a fresh chooser.
+		a.openChooser(hx, hy)
+		a.chooser.checks[added].SetActive(false)
+		if got := fields(); !slices.Equal(got, before) {
+			fail("chooser hide %s: profile %v, want %v", added, got, before)
+		}
+		a.closeChooser()
+		a.checkColumns(fail, "chooser hide "+string(added))
+
+		a.sel.UnselectAll()
+		a.sel.SelectItem(1, false)
+		a.sel.SelectItem(2, false)
+		selected := a.selectedPaths()
+		splices := a.splices
+		a.afterShow = func() {
+			if a.splices != splices || !slices.Equal(a.selectedPaths(), selected) {
+				fail("refresh: model replaced=%v selection %v, want %v", a.splices != splices, a.selectedPaths(), selected)
+			} else {
+				log.Printf("smoke: refresh updates rows in place (%d selected)", len(selected))
+			}
+			done()
+		}
+		a.run("refresh", a.explorer.Refresh)
+	})
+	next()
 }
 
 func themedNames(icon *gio.Icon) []string {
@@ -168,6 +334,7 @@ func (a *app) smokeNavigation(fail func(string, ...any), done func()) {
 		return
 	}
 	check := func(step, want string, back, forward bool) {
+		a.checkColumns(fail, step)
 		crumbs := a.explorer.Breadcrumbs()
 		switch {
 		case a.explorer.CurrentFolder() != want:

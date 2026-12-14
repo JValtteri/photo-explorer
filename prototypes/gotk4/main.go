@@ -4,6 +4,7 @@
 //
 // Files: shell.go (window, toolbar, breadcrumbs, shortcuts), tree.go (the
 // folder tree), detail.go (the ColumnView, icons, activation, trash),
+// columns.go (profile columns, header sorting, column chooser, widths),
 // dnd.go (drag and drop),
 // clipboard.go (copy/cut/paste), status.go (status bar), smoke.go (-smoke).
 package main
@@ -11,6 +12,7 @@ package main
 import (
 	"context"
 	"flag"
+	"log"
 	"os"
 	"strings"
 
@@ -19,6 +21,8 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/config"
+	"github.com/jvaltteri/photo-explorer/internal/adapters/metadata"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -48,14 +52,23 @@ type app struct {
 	view    *gtk.ColumnView
 	cols    map[core.MetadataField]*gtk.ColumnViewColumn
 	scroll  *gtk.ScrolledWindow
-	raw     []core.Entry // as listed by core
 	entries []core.Entry // in display order
 	byPath  map[string]core.Entry
-	sort    core.SortState
 	cells   map[uintptr]*cell // by list item
 	roots   map[uintptr]*cell // by cell root widget, for drop hit-testing
 	icons   map[string]*gio.Icon
 	dropRow string // Folder row highlighted during a drag, or ""
+
+	// Columns (columns.go).
+	config         core.Configuration
+	shownFields    []core.MetadataField
+	shownProfile   core.FolderProfile
+	shownFolder    string
+	syncing        bool // the app, not the user, changes columns or sort
+	reorderPending bool
+	widthTimers    map[core.MetadataField]glib.SourceHandle
+	chooser        *chooser
+	splices        int // model replacements, for the smoke test
 
 	// Folder tree (tree.go).
 	paned         *gtk.Paned
@@ -82,6 +95,7 @@ type app struct {
 	smoke        bool
 	smokeStarted bool
 	afterShow    func() // smoke hook, called once after the next show
+	smokeConfig  string // temporary XDG_CONFIG_HOME of a smoke run
 	exitCode     int
 }
 
@@ -103,10 +117,25 @@ func main() {
 	a.home, _ = os.UserHomeDir()
 	a.gapp = gtk.NewApplication("io.github.jvaltteri.PhotoExplorerGtkProto", gio.ApplicationNonUnique)
 	a.gapp.ConnectActivate(func() {
+		if a.smoke {
+			// Keep the user's preferences out of the smoke run. Set here,
+			// after GTK has read its own settings.
+			dir, err := os.MkdirTemp("", "gotk4-smoke-config-")
+			if err != nil {
+				log.Fatal(err)
+			}
+			os.Setenv("XDG_CONFIG_HOME", dir)
+			a.smokeConfig = dir
+		}
+		a.config = config.NewXDG()
 		a.build()
 		a.openLocation(start)
 	})
-	if code := a.gapp.Run([]string{os.Args[0]}); code != 0 {
+	code := a.gapp.Run([]string{os.Args[0]})
+	if a.smokeConfig != "" {
+		os.RemoveAll(a.smokeConfig)
+	}
+	if code != 0 {
 		os.Exit(code)
 	}
 	os.Exit(a.exitCode)
@@ -150,12 +179,19 @@ func (a *app) openLocation(arg string) {
 	}
 	if a.fs == nil || a.fs.root != root {
 		fs := &gioFS{root: root}
-		explorer, err := core.NewExplorer(a.ctx, fs)
+		// Preferences are shared with the Fyne app through the same XDG
+		// file. Photo metadata is read through the GIO adapter.
+		explorer, err := core.NewExplorer(a.ctx, fs,
+			core.WithConfiguration(a.config),
+			core.WithMetadataReader(metadata.New(fs)),
+			core.WithMetadataWorkers(4),
+		)
 		if err != nil {
 			a.setStatus(err.Error())
 			return
 		}
 		a.fs, a.explorer = fs, explorer
+		a.shownFolder = ""
 		a.watchStatus()
 		a.resetTree()
 	}

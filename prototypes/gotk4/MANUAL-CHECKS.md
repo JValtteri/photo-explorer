@@ -1,6 +1,8 @@
-# GTK4 prototype: manual checks (tickets 17, 21, 22)
+# GTK4 prototype: manual checks (tickets 17, 21, 22, 23)
 
 The prototype is its own Go module, so the main module's `go build ./...` and `go test ./...` never build it. It needs the GTK 4 and GLib dev packages, which are already installed here. gotk4 v0.3.1 is pinned because v0.4.x needs GLib 2.86, and this machine has 2.84. The first build compiles all of gotk4 and takes about 10 minutes, mostly one serial C compile of the GTK bindings. Later builds take about 5 seconds.
+
+Since ticket 23 the prototype reads Photo metadata through `internal/adapters/metadata`, whose cgo build links LibRaw like the main app. A cold build needs the LibRaw headers (`sudo apt install libraw-dev`, or the same `PKG_CONFIG_PATH` you use for the main module). Without them, build with `go build -tags ci -o gotk4-proto .`: metadata then comes from standard EXIF only (still enough for Canon CR2 and JPEG). Preferences (columns, widths, sort) are read from and saved to the same XDG file as the Fyne app; `-smoke` uses a throwaway config directory instead.
 
 Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on stdout (`status:` lines echo the message on the left of the status bar). Keep the terminal visible: these lines show what the app saw.
 
@@ -11,12 +13,12 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
    go test . && go build -o gotk4-proto .
    ./gotk4-proto -smoke ~/Pictures          # any Folder with 3+ Entries
    ```
-   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`. With a child Folder in the start Folder, the smoke log also shows `open Folder`, `back`, `forward` and `up` steps; otherwise `navigation skipped`. The `tree` lines check that the folder tree selects the current Folder, that selecting a child row navigates, drop hit-testing on tree rows, that empty Folders have no expander, and the tree toggle.
+   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`. With a child Folder in the start Folder, the smoke log also shows `open Folder`, `back`, `forward` and `up` steps; otherwise `navigation skipped`. The `columns` and `sort` lines check that the columns match core's profile (fields, order, widths, numeric alignment, blank fields) after every navigation, the ascending → descending → default header cycle and its arrow, the column chooser (show, move, hide), a header drag, a debounced width save, that a second Explorer on the same config sees the sort, fields and widths, and that a refresh updates rows in place. Run it once on a Folder with Photos (`../../test-data`) and once on a Regular Folder. The `tree` lines check that the folder tree selects the current Folder, that selecting a child row navigates, drop hit-testing on tree rows, that empty Folders have no expander, and the tree toggle.
 
 2. **Make a scratch Folder.** Run `mkdir -p ~/pe-proto/{in,out}; touch ~/pe-proto/{a,b,c}.jpg; ./gotk4-proto ~/pe-proto`. Keep it out of `/tmp`: GIO refuses to trash on tmpfs ("system internal mounts").
 
-3. **Sorting and multi-selection.** Click the Name, Size and Modified headers. Then Ctrl-click two rows, and Shift-click to select a range.
-   Pass: an arrow shows on the clicked header and the rows re-order. Folders stay first, as in the Fyne app, because core does the sorting. Ctrl and Shift selection behave as in Dolphin or Nautilus, and the selection survives a re-sort.
+3. **Sorting and multi-selection.** Click the Name header three times, then the Size and Modified headers. Then Ctrl-click two rows, and Shift-click to select a range.
+   Pass: Name goes ascending (arrow up), descending (arrow down), then back to the default order with no arrow; each click re-orders the rows. Folders stay first, as in the Fyne app, because core does the sorting. Ctrl and Shift selection behave as in Dolphin or Nautilus, and the selection survives a re-sort.
 
 4. **Internal move.** Select `a.jpg` and `b.jpg`, then drag them onto the `in/` row.
    Pass: both Files vanish from the list. Double-click `in/` and they are there. Backspace goes up.
@@ -68,5 +70,17 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
 
 20. **Drop on the tree (ticket 22).** In `~/pe-proto`, drag `a.jpg` onto the tree row of `out/`. Then drag `b.jpg` onto a tree row with Ctrl held. Then drag a File from Dolphin onto a tree row.
     Pass: the row under the pointer is highlighted during the drag. The first drop moves the File; the Ctrl drop and the drop from Dolphin copy it. The `drop:` log line names the tree Folder. Dropping on empty tree space is refused. The terminal shows no `gtk_drop_target` criticals, and a Folder that gets its first child Folder from a drop gains an expander.
+
+21. **Profile columns (ticket 23).** Open a Folder with Photos (for example `test-data/`), then `~/pe-proto`.
+    Pass: the Photo Folder shows Name, Type, Size, Date Taken, Camera, Exposure Time, ISO, Aperture and Resolution (or your saved Photo profile from the Fyne app); `~/pe-proto` shows the Regular Folder columns. Size, ISO, Aperture, Exposure Time, Focal Length and Resolution are right-aligned. Folders and non-Photos show blank Photo fields, never `0`.
+
+22. **Column chooser and reordering (ticket 23).** Right-click any column header. Tick a hidden field, untick a shown one, and use the up/down arrows. Close the popover, then drag a column header sideways onto another position. Right-click a row too.
+    Pass: the popover lists the shown fields first, in column order, and the change shows in the list at once. The last shown field cannot be unticked. A header drag moves the column, and the chooser (opened again) shows the new order. Right-clicking a row does not open the chooser. The change applies only to the profile in view: the other Folder kind keeps its columns.
+
+23. **Widths and persistence (ticket 23).** Drag a column border to resize it, set a non-default sort, then close and restart the prototype on the same Folder. Then start the Fyne app (`go run ./cmd/photo-explorer -folder <same Folder>`).
+    Pass: the prototype comes back with the same columns, widths and sort arrow. The Fyne app shows the same fields, order, widths and sort, because both use the same preferences file. Resizing does not stutter (the width is saved half a second after you stop).
+
+24. **Refresh keeps your place (ticket 23).** In a Folder with more Entries than fit, scroll down, select two rows and press F5.
+    Pass: the selection and scroll position stay. (Core reads Photo metadata before it returns a listing, so there is no separate "metadata arrived" update to watch for; see the ticket.)
 
 When you are done, record which steps passed in the ticket's Comments, tick the boxes, and choose between the two outcomes in the recommendation.

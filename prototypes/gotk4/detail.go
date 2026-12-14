@@ -2,19 +2,15 @@ package main
 
 import (
 	"context"
-	"unsafe"
+	"slices"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
-
-var columns = []core.MetadataField{
-	core.NameField, core.TypeField, core.SizeField, core.ModifiedField,
-	core.OwnerField, core.PermissionsField,
-}
 
 // listCell covers *gtk.ListItem and *gtk.ColumnViewCell. GTK >= 4.12 hands
 // ColumnView factories a GtkColumnViewCell (a C subclass of GtkListItem),
@@ -30,6 +26,7 @@ type cell struct {
 	root  gtk.Widgetter
 	label *gtk.Label
 	icon  *gtk.Image // Name column only
+	field core.MetadataField
 	path  string
 }
 
@@ -39,20 +36,13 @@ func (a *app) buildDetail() gtk.Widgetter {
 	a.sel.ConnectSelectionChanged(func(_, _ uint) { a.explorer.SetSelection(a.selectedPaths()) })
 	a.view = gtk.NewColumnView(a.sel)
 	a.view.SetShowColumnSeparators(true)
+	a.view.SetReorderable(true) // header drags; see onColumnsChanged
 	a.cols = map[core.MetadataField]*gtk.ColumnViewColumn{}
-	for _, field := range columns {
-		col := gtk.NewColumnViewColumn(string(field), &a.cellFactory(field).ListItemFactory)
-		col.SetResizable(true)
-		if field == core.NameField {
-			col.SetExpand(true)
-		}
-		// A no-op sorter only makes the header clickable and shows the
-		// arrow; the order itself comes from core.SortEntries.
-		col.SetSorter(&gtk.NewCustomSorter(func(_, _ unsafe.Pointer) int { return 0 }).Sorter)
-		a.cols[field] = col
-		a.view.AppendColumn(col)
-	}
+	a.widthTimers = map[core.MetadataField]glib.SourceHandle{}
+	// Columns come from core's profile once the first Folder is listed.
 	a.view.Sorter().ConnectChanged(func(gtk.SorterChange) { a.onSortChanged() })
+	a.view.Columns().ConnectItemsChanged(func(_, _, _ uint) { a.onColumnsChanged() })
+	a.buildHeaderMenu()
 	// activate fires on double-click and Enter.
 	a.view.ConnectActivate(a.activate)
 
@@ -107,8 +97,11 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 	f := gtk.NewSignalListItemFactory()
 	f.ConnectSetup(func(obj *coreglib.Object) {
 		li := obj.Cast().(listCell)
-		c := &cell{label: gtk.NewLabel("")}
+		c := &cell{label: gtk.NewLabel(""), field: field}
 		c.label.SetXAlign(0)
+		if numericFields[field] {
+			c.label.SetXAlign(1)
+		}
 		c.label.SetHExpand(true)
 		c.label.SetEllipsize(3) // PANGO_ELLIPSIZE_END
 		c.root = c.label
@@ -129,17 +122,7 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 		li := obj.Cast().(listCell)
 		c := a.cells[obj.Native()]
 		c.path = li.Item().Cast().(*gtk.StringObject).String()
-		e := a.byPath[c.path]
-		c.label.SetText(e.Metadata.FieldText(field))
-		if c.icon != nil {
-			c.icon.SetFromGIcon(a.entryIcon(e))
-		}
-		root := gtk.BaseWidget(c.root)
-		if c.path != "" && c.path == a.dropRow {
-			root.AddCSSClass("drop-row")
-		} else {
-			root.RemoveCSSClass("drop-row")
-		}
+		a.bindCell(c)
 	})
 	f.ConnectTeardown(func(obj *coreglib.Object) {
 		if c, ok := a.cells[obj.Native()]; ok {
@@ -148,6 +131,21 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 		}
 	})
 	return f
+}
+
+// bindCell shows the cell's Entry. A blank Metadata Field stays blank.
+func (a *app) bindCell(c *cell) {
+	e := a.byPath[c.path]
+	c.label.SetText(e.Metadata.FieldText(c.field))
+	if c.icon != nil {
+		c.icon.SetFromGIcon(a.entryIcon(e))
+	}
+	root := gtk.BaseWidget(c.root)
+	if c.path != "" && c.path == a.dropRow {
+		root.AddCSSClass("drop-row")
+	} else {
+		root.RemoveCSSClass("drop-row")
+	}
 }
 
 func (a *app) selectedPaths() []string {
@@ -173,48 +171,56 @@ func (a *app) trashSelection() {
 	})
 }
 
-func (a *app) onSortChanged() {
-	cvs, ok := a.view.Sorter().Cast().(*gtk.ColumnViewSorter)
-	if !ok {
-		return
-	}
-	state := core.SortState{}
-	if col := cvs.PrimarySortColumn(); col != nil {
-		state.Field = core.MetadataField(col.Title())
-		state.Direction = core.SortAscending
-		if cvs.PrimarySortOrder() == gtk.SortDescending {
-			state.Direction = core.SortDescending
-		}
-	}
-	a.sort = state
-	a.show(a.raw)
-}
-
-// show re-sorts with core and replaces the model, keeping the selection of
-// Entries that are still listed.
+// show applies core's profile to the columns and shows the Entries in
+// core's sort order. When the same Folder lists the same Entries in the same
+// order (a refresh, or metadata that changed), the bound cells are updated
+// in place, so selection and scroll position stay. Otherwise the model is
+// replaced, keeping the selection of Entries that are still listed and, in
+// the same Folder, the scroll position.
 func (a *app) show(entries []core.Entry) {
-	selected := map[string]bool{}
-	for _, p := range a.selectedPaths() {
-		selected[p] = true
-	}
-	a.raw = entries
-	a.entries = core.SortEntries(entries, a.sort)
-	a.byPath = make(map[string]core.Entry, len(a.entries))
-	paths := make([]string, len(a.entries))
-	for i, e := range a.entries {
-		a.byPath[e.Path] = e
+	a.syncColumns()
+	folder := a.explorer.CurrentFolder()
+	sorted := core.SortEntries(entries, a.explorer.CurrentSort())
+	paths := make([]string, len(sorted))
+	byPath := make(map[string]core.Entry, len(sorted))
+	for i, e := range sorted {
+		byPath[e.Path] = e
 		paths[i] = e.Path
 	}
-	a.model.Splice(0, a.model.NItems(), paths)
-	for i, p := range paths {
-		if selected[p] {
-			a.sel.SelectItem(uint(i), false)
+	samePlace := folder == a.shownFolder
+	inPlace := samePlace && slices.EqualFunc(paths, a.entries, func(p string, e core.Entry) bool { return p == e.Path })
+	a.entries, a.byPath, a.shownFolder = sorted, byPath, folder
+	if inPlace {
+		for _, c := range a.cells {
+			if c.path != "" {
+				a.bindCell(c)
+			}
 		}
+	} else {
+		selected := map[string]bool{}
+		for _, p := range a.selectedPaths() {
+			selected[p] = true
+		}
+		vadj := a.scroll.VAdjustment()
+		scrollTo := 0.0
+		if samePlace {
+			scrollTo = vadj.Value()
+		}
+		a.splices++
+		a.model.Splice(0, a.model.NItems(), paths)
+		for i, p := range paths {
+			if selected[p] {
+				a.sel.SelectItem(uint(i), false)
+			}
+		}
+		vadj.SetValue(scrollTo)
+		// The list may clamp the value before it has laid out the new rows.
+		glib.IdleAdd(func() { vadj.SetValue(scrollTo) })
 	}
 	a.explorer.SetSelection(a.selectedPaths())
 	a.refreshNavigation()
 	a.syncTree()
-	a.setStatus("")
+	a.setStatus(a.explorer.Status())
 	a.refreshSummary()
 	if hook := a.afterShow; hook != nil {
 		a.afterShow = nil
