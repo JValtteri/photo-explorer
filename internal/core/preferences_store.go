@@ -29,13 +29,14 @@ func savePreferences(ctx context.Context, config Configuration, current Preferen
 	return nil
 }
 
-// mergeExplorerPreferences carries the detail profiles, widths, sort and start
-// Folder into the latest snapshot while preserving preview-owned state.
+// mergeExplorerPreferences carries the detail profiles, widths, sort, start
+// Folder and the child Folder sizes switch into the latest snapshot while preserving preview-owned state.
 func mergeExplorerPreferences(latest, current *Preferences) {
 	latest.StartFolder = current.StartFolder
 	latest.PhotoFolder = cloneDetailProfile(current.PhotoFolder)
 	latest.RegularFolder = cloneDetailProfile(current.RegularFolder)
 	latest.Sort = current.Sort
+	latest.SkipChildFolderSizes = current.SkipChildFolderSizes
 }
 
 // mergePreviewPreferences carries preview-owned state into the latest snapshot

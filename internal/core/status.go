@@ -25,6 +25,10 @@ const (
 	// FolderSizeLink marks a child Folder that is a symbolic link: it is
 	// not followed, so it has no size.
 	FolderSizeLink FolderSizeState = "link"
+	// FolderSizeOff marks a child Folder that is not measured because the
+	// preference is off, and a Folder total that is then unknown: it shows
+	// no size.
+	FolderSizeOff FolderSizeState = "off"
 )
 
 const (
@@ -150,6 +154,9 @@ func (e *Explorer) statusForLocked(folder string) StatusBar {
 		return e.selectionStatusLocked(folder)
 	}
 	state := FolderSizeCalculating
+	if e.prefs.SkipChildFolderSizes {
+		state = FolderSizeOff
+	}
 	var size int64
 	if group, ok := e.childSizes[folder]; ok {
 		total := e.groupTotalLocked(group)
@@ -166,8 +173,14 @@ func (e *Explorer) statusForLocked(folder string) StatusBar {
 		sizeText = FormatSize(size)
 	case FolderSizeCancelled:
 		sizeText = CancelledSizeText
+	case FolderSizeOff:
+		sizeText = ""
 	}
 	count := e.folderCounts[folder]
+	text := entryCountText(count)
+	if sizeText != "" {
+		text += ", " + sizeText
+	}
 	return StatusBar{
 		Folder:     folder,
 		Kind:       StatusFolder,
@@ -175,13 +188,14 @@ func (e *Explorer) statusForLocked(folder string) StatusBar {
 		Size:       size,
 		SizeText:   sizeText,
 		FolderSize: state,
-		Text:       fmt.Sprintf("%s, %s", entryCountText(count), sizeText),
+		Text:       text,
 	}
 }
 
 // selectionStatusLocked totals the selected Entries. A selected Folder counts
 // with its measured size; one still being measured makes the total a lower
-// bound, and a linked, unreadable or other-filesystem Folder counts as 0.
+// bound, and a linked, unreadable, other-filesystem or unmeasured (the
+// preference is off) Folder counts as 0.
 func (e *Explorer) selectionStatusLocked(folder string) StatusBar {
 	var total int64
 	state := FolderSizeReady

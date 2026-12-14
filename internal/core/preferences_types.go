@@ -21,6 +21,11 @@ type Preferences struct {
 	// emptied list is stored as [] and stays empty.
 	PreviewPhotoFields   []MetadataField `json:"PreviewPhotoFields"`
 	PreviewRegularFields []MetadataField `json:"PreviewRegularFields"`
+
+	// SkipChildFolderSizes turns off measuring the shown Folder's child
+	// Folders, which reads their whole subtrees. Measuring is on by default,
+	// so a file without the field keeps it on.
+	SkipChildFolderSizes bool `json:",omitempty"`
 }
 
 // DefaultPreferences returns the preferences used when no saved state exists.
@@ -47,6 +52,7 @@ func NormalizePreferences(prefs, defaults Preferences) Preferences {
 	if prefs.Sort.Direction <= SortDescending && prefs.Sort.Direction != SortDefault && IsKnownField(prefs.Sort.Field) {
 		normalized.Sort = prefs.Sort
 	}
+	normalized.SkipChildFolderSizes = prefs.SkipChildFolderSizes
 	normalized.PreviewOpen = cloneBoolPtr(prefs.PreviewOpen)
 	normalized.PreviewWidth = prefs.PreviewWidth
 	normalized.PreviewPhotoFields = CloneFields(prefs.PreviewPhotoFields)

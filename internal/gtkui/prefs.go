@@ -11,8 +11,9 @@ import (
 )
 
 // Preferences window (ticket 26): one page per field profile, each with the
-// field editor from columns.go and a "Restore defaults" button. The window
-// is non-modal and edits apply at once, so there is no OK or Apply.
+// field editor from columns.go and a "Restore defaults" button, under the
+// child Folder sizes switch (ticket 48). The window is non-modal and edits
+// apply at once, so there is no OK or Apply.
 
 // fieldProfile is one of the four field profiles: the detail-view columns
 // (Explorer) or the preview fields (PreviewPanel) of a Folder kind.
@@ -131,6 +132,8 @@ type prefsUI struct {
 	pages    []*gtk.ScrolledWindow // by fieldProfiles index
 	restore  []*gtk.Button
 	rows     []map[core.MetadataField]fieldRow
+	// childSizes turns measuring child Folder sizes on and off.
+	childSizes *gtk.Switch
 }
 
 // openPreferences shows the preferences window (menu button, Ctrl+,). It
@@ -195,7 +198,46 @@ func (a *app) buildPrefs() {
 	if i := slices.Index(fieldProfiles, columnProfile(a.explorer.CurrentProfile())); i >= 0 {
 		ui.notebook.SetCurrentPage(i)
 	}
-	ui.win.SetChild(ui.notebook)
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	box.Append(a.buildChildSizesRow())
+	box.Append(ui.notebook)
+	ui.win.SetChild(box)
+}
+
+// buildChildSizesRow is the switch that turns child Folder sizes on and
+// off. Core saves the choice and starts or stops the scans at once.
+func (a *app) buildChildSizesRow() gtk.Widgetter {
+	ui := &a.prefs
+	title := gtk.NewLabel("Calculate Folder sizes")
+	title.SetXAlign(0)
+	hint := gtk.NewLabel("Show each Folder's total size in the Size column. This reads every Folder inside it.")
+	hint.SetXAlign(0)
+	hint.SetWrap(true)
+	hint.AddCSSClass("dim-label")
+	text := gtk.NewBox(gtk.OrientationVertical, 2)
+	text.SetHExpand(true)
+	text.Append(title)
+	text.Append(hint)
+	ui.childSizes = gtk.NewSwitch()
+	ui.childSizes.SetVAlign(gtk.AlignCenter)
+	ui.childSizes.SetActive(a.explorer.ChildFolderSizes())
+	ui.childSizes.ConnectStateSet(func(on bool) bool {
+		if on != a.explorer.ChildFolderSizes() {
+			if err := a.explorer.SetChildFolderSizes(a.ctx, on); err != nil {
+				a.setStatus("Folder sizes: " + err.Error())
+				glib.IdleAdd(func() { ui.childSizes.SetActive(a.explorer.ChildFolderSizes()) })
+			}
+		}
+		return false
+	})
+	title.SetMnemonicWidget(ui.childSizes)
+	row := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	row.SetMarginTop(10)
+	row.SetMarginStart(10)
+	row.SetMarginEnd(10)
+	row.Append(text)
+	row.Append(ui.childSizes)
+	return row
 }
 
 func hintFor(p fieldProfile) string {
@@ -211,6 +253,7 @@ func (a *app) fillPrefs() {
 	if ui.win == nil {
 		return
 	}
+	ui.childSizes.SetActive(a.explorer.ChildFolderSizes())
 	for i, p := range fieldProfiles {
 		var editor *gtk.Box
 		editor, ui.rows[i] = a.fieldEditor(p)

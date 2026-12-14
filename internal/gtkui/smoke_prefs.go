@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"slices"
+	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -41,7 +42,9 @@ func (a *app) shownPreviewFields() []core.MetadataField {
 // smokePrefs checks the preferences window: Ctrl+, opens it non-modal, and
 // on each of the four pages showing, moving and hiding a field and
 // "Restore defaults" change core, the configuration file and the open
-// window (columns or preview fields) at once. The menu action reopens it.
+// window (columns or preview fields) at once. The child Folder sizes switch
+// turns the Size of the shown child Folders off and on. The menu action
+// reopens it.
 func (a *app) smokePrefs(fail func(string, ...any), done func()) {
 	steps := []func(){}
 	next := func() {
@@ -150,6 +153,11 @@ func (a *app) smokePrefs(fail func(string, ...any), done func()) {
 	}
 
 	steps = append(steps, func() {
+		a.sel.UnselectAll()
+		a.smokeChildSizesSwitch(fail, false, next)
+	}, func() {
+		a.smokeChildSizesSwitch(fail, true, next)
+	}, func() {
 		ui.win.Close()
 		if ui.win.Visible() {
 			fail("prefs: still visible after close")
@@ -165,4 +173,51 @@ func (a *app) smokePrefs(fail func(string, ...any), done func()) {
 		next()
 	})
 	next()
+}
+
+// smokeChildSizesSwitch flips the child Folder sizes switch as a click
+// would, and checks core, the stored configuration, the shown child
+// Folders' Size and the status bar: off, every child Folder has a blank
+// Size; on, each is calculating or measured.
+func (a *app) smokeChildSizesSwitch(fail func(string, ...any), on bool, done func()) {
+	name := map[bool]string{false: "off", true: "on"}[on]
+	a.prefs.childSizes.SetActive(on)
+	if got := a.explorer.ChildFolderSizes(); got != on {
+		fail("prefs folder sizes %s: core %v", name, got)
+	}
+	if stored, err := config.NewXDG().Load(context.Background()); err != nil || stored.SkipChildFolderSizes == on {
+		fail("prefs folder sizes %s: stored %+v, %v", name, stored.SkipChildFolderSizes, err)
+	}
+	var folders []string
+	for p, e := range a.byPath {
+		if e.Kind == core.FolderKind && e.Metadata.FolderSize != core.FolderSizeLink {
+			folders = append(folders, p)
+		}
+	}
+	shown := func() bool {
+		for _, p := range folders {
+			e, ok := a.byPath[p]
+			if !ok || (e.Metadata.FieldText(core.SizeField) == "") == on {
+				return false
+			}
+		}
+		for _, c := range a.cells {
+			if c.field == core.SizeField && slices.Contains(folders, c.path) && (c.label.Text() == "") == on {
+				return false
+			}
+		}
+		// Off, a Folder with child Folders has no total, only a count.
+		if !on && len(folders) > 0 && strings.Contains(a.summary.Text(), ", ") {
+			return false
+		}
+		return a.summary.Text() == a.explorer.StatusSummary().Text
+	}
+	poll(5000, shown, func(ok bool) {
+		if !ok {
+			fail("prefs folder sizes %s: child Folders %v or status %q not updated", name, folders, a.summary.Text())
+		} else {
+			log.Printf("smoke: prefs folder sizes %s ok (%d child Folders, status %q)", name, len(folders), a.summary.Text())
+		}
+		done()
+	})
 }
