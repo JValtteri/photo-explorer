@@ -1,0 +1,14 @@
+# 27: GTK4 UI — polish and parity review against the Fyne UI
+
+**What to build:** Make the GTK4 UI feel finished and check it against the spec's user stories and the Fyne UI, so the user can decide on replacing it.
+
+**Blocked by:** 22, 23, 24, 25, 26.
+
+**Status:** ready-for-agent
+
+**Where:** `prototypes/gotk4/` (separate Go module, gotk4 v0.3.1, plain GTK4 without libadwaita so it fits KDE/Breeze as well as GNOME). Drive `internal/core` and the existing adapters (`internal/adapters/{metadata,preview,preview/raw,config}`) unchanged; the Fyne UI in `internal/ui` is the behaviour reference. Keep `prototypes/gotk4/MANUAL-CHECKS.md` current.
+
+- [ ] Keyboard navigation and focus order are sensible (Tab between tree, list, preview; type-ahead find in the list).
+- [ ] Window size and pane state persist; app icon and window title set; looks right with Breeze (KDE) and Adwaita themes and in dark mode.
+- [ ] A parity table in this ticket's Comments maps spec user stories 1–80 to GTK4 UI: done / missing / differs, with a short note per gap.
+- [ ] `MANUAL-CHECKS.md` covers every feature for a final hands-on review.
