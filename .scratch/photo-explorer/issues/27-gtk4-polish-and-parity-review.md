@@ -15,4 +15,4 @@
 
 ## Comments
 
-- Review notes to fold in: (1) preview-panel status messages (e.g. "unsupported Photo preview") overwrite an operation's success message right after it (found in ticket 25); (2) a superseded navigation shows "open: context canceled" in the status bar — drop `context.Canceled` silently; (3) offer `GSK_RENDERER=cairo` as the default when unset (fixes clipped text tops at fractional scale, ticket 21) — confirm with the user first.
+- Review notes to fold in: (1) preview-panel status messages (e.g. "unsupported Photo preview") overwrite an operation's success message right after it (found in ticket 25); (2) a superseded navigation shows "open: context canceled" in the status bar — drop `context.Canceled` silently; (3) offer `GSK_RENDERER=cairo` as the default when unset (fixes clipped text tops at fractional scale, ticket 21) — confirm with the user first; (4) changing preview fields in Preferences re-develops a developed RAW — refresh only the field list (ticket 26).
