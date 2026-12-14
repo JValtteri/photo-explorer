@@ -118,12 +118,14 @@ func (a *app) runSmoke() {
 			log.Printf("smoke: status bar ok (%q)", got)
 		}
 		a.smokeColumns(fail, func() {
-			a.smokeNavigation(fail, func() {
-				a.smokeTree(fail, func() {
-					a.smokePreview(fail, func() {
-						a.smokePrefs(fail, func() {
-							a.smokePolish(fail, func() {
-								a.smokeStatus(fail, func() { a.smokeOps(fail, func() { a.smokeLocationSwitch(fail, a.smokeFinish) }) })
+			a.smokeColumnSlack(fail, func() {
+				a.smokeNavigation(fail, func() {
+					a.smokeTree(fail, func() {
+						a.smokePreview(fail, func() {
+							a.smokePrefs(fail, func() {
+								a.smokePolish(fail, func() {
+									a.smokeStatus(fail, func() { a.smokeOps(fail, func() { a.smokeLocationSwitch(fail, a.smokeFinish) }) })
+								})
 							})
 						})
 					})
@@ -172,6 +174,9 @@ func (a *app) checkColumns(fail func(string, ...any), step string) {
 		got = append(got, field)
 		if w := a.explorer.FieldWidth(field); col.FixedWidth() != w {
 			fail("%s: %s column width %d, core %d", step, field, col.FixedWidth(), w)
+		}
+		if last := i == cols.NItems()-1; col.Expand() != last {
+			fail("%s: %s column expand=%v, last=%v", step, field, col.Expand(), last)
 		}
 	}
 	if !slices.Equal(got, want) || a.shownProfile != a.explorer.CurrentProfile() {
@@ -531,4 +536,60 @@ func (a *app) smokeLocationSwitch(fail func(string, ...any), done func()) {
 func (a *app) smokeFinish() {
 	fmt.Println(map[bool]string{true: "SMOKE PASS", false: "SMOKE FAIL"}[a.exitCode == 0])
 	a.gapp.Quit()
+}
+
+// headerWidth is the allocated width of a column's header title, the
+// header row's children being in column order.
+func (a *app) headerWidth(field core.MetadataField) int {
+	i := slices.Index(a.shownFields, field)
+	if i < 0 {
+		return -1
+	}
+	w := gtk.BaseWidget(a.view.FirstChild()).FirstChild()
+	for ; w != nil && i > 0; i-- {
+		w = gtk.BaseWidget(w).NextSibling()
+	}
+	if w == nil {
+		return -1
+	}
+	return gtk.BaseWidget(w).Width()
+}
+
+// smokeColumnSlack narrows the profile to Name and Type so the columns
+// leave spare room, grows the window, and checks that Name keeps its width
+// while the last column takes the extra room.
+func (a *app) smokeColumnSlack(fail func(string, ...any), done func()) {
+	if a.win.IsMaximized() {
+		log.Printf("smoke: column slack skipped (maximized)")
+		done()
+		return
+	}
+	p := columnProfile(a.shownProfile)
+	before := slices.Clone(a.profileFields(p))
+	a.fieldsEdited(p, a.setProfileFields(p, []core.MetadataField{core.NameField, core.TypeField}))
+	a.checkColumns(fail, "slack")
+	w, h := a.win.Width(), a.win.Height()
+	glib.TimeoutAdd(300, func() bool {
+		name, typ, viewW := a.headerWidth(core.NameField), a.headerWidth(core.TypeField), a.view.Width()
+		a.win.SetDefaultSize(w+200, h)
+		glib.TimeoutAdd(500, func() bool {
+			gotName, gotType := a.headerWidth(core.NameField), a.headerWidth(core.TypeField)
+			switch {
+			case a.view.Width() <= viewW:
+				fail("column slack: view did not grow (%d -> %d)", viewW, a.view.Width())
+			case gotName != name:
+				fail("column slack: Name %d -> %d when the window grew", name, gotName)
+			case gotType <= typ:
+				fail("column slack: last column Type %d -> %d", typ, gotType)
+			default:
+				log.Printf("smoke: column slack ok (Name %d, Type %d -> %d, view %d -> %d)", name, typ, gotType, viewW, a.view.Width())
+			}
+			a.win.SetDefaultSize(w, h)
+			a.fieldsEdited(p, a.setProfileFields(p, before))
+			a.checkColumns(fail, "slack restored")
+			glib.TimeoutAdd(300, func() bool { done(); return false })
+			return false
+		})
+		return false
+	})
 }

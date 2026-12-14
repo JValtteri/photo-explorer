@@ -31,7 +31,6 @@ func (a *app) column(field core.MetadataField) *gtk.ColumnViewColumn {
 	col := gtk.NewColumnViewColumn(string(field), &a.cellFactory(field).ListItemFactory)
 	col.SetID(string(field))
 	col.SetResizable(true)
-	col.SetExpand(field == core.NameField)
 	// A no-op sorter only makes the header clickable and shows the arrow;
 	// the order itself comes from core (ClickFieldHeader).
 	col.SetSorter(&gtk.NewCustomSorter(func(_, _ unsafe.Pointer) int { return 0 }).Sorter)
@@ -41,7 +40,9 @@ func (a *app) column(field core.MetadataField) *gtk.ColumnViewColumn {
 }
 
 // syncColumns rebuilds the columns from core's current profile when its
-// fields, order or the profile itself changed since the last call.
+// fields, order or the profile itself changed since the last call. Saved
+// widths are fixed widths; only the last column expands into spare room,
+// with its saved width as the minimum, so the other columns keep theirs.
 func (a *app) syncColumns() {
 	fields := a.explorer.VisibleFields()
 	profile := a.explorer.CurrentProfile()
@@ -53,9 +54,10 @@ func (a *app) syncColumns() {
 	for cols.NItems() > 0 {
 		a.view.RemoveColumn(cols.Item(0).Cast().(*gtk.ColumnViewColumn))
 	}
-	for _, field := range fields {
+	for i, field := range fields {
 		col := a.column(field)
 		col.SetFixedWidth(a.explorer.FieldWidth(field))
+		col.SetExpand(i == len(fields)-1)
 		a.view.AppendColumn(col)
 	}
 	a.syncing = false
