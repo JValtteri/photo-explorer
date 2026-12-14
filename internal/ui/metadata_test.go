@@ -66,9 +66,16 @@ func TestShellUpdatesRowsInPlaceAsMetadataArrives(t *testing.T) {
 	if slices.Contains(shell.fields, core.ISOField) {
 		t.Fatalf("Regular Folder columns expected before metadata, got %v", shell.fields)
 	}
-	// The preview renders on a core goroutine; the test waits for the last
-	// one so it does not outlive the test app.
-	previews := make(chan core.PreviewView, 64)
+	// The preview renders on a core goroutine and hands its result to
+	// fyne.Do. Fyne's test driver runs that callback inline on the calling
+	// goroutine instead of queueing it on an event loop, so the gate passes
+	// each result to the test goroutine, which stands in for the Fyne thread
+	// and applies it there. Results arriving after the test are dropped.
+	type pendingPreview struct {
+		view  core.PreviewView
+		apply func()
+	}
+	previews := make(chan pendingPreview, 64)
 	var previewMu sync.Mutex
 	finished := false
 	shell.previewGate = func(view core.PreviewView, apply func()) {
@@ -77,8 +84,7 @@ func TestShellUpdatesRowsInPlaceAsMetadataArrives(t *testing.T) {
 		if finished {
 			return
 		}
-		apply()
-		previews <- view
+		previews <- pendingPreview{view: view, apply: apply}
 	}
 	defer func() {
 		previewMu.Lock()
@@ -95,8 +101,9 @@ func TestShellUpdatesRowsInPlaceAsMetadataArrives(t *testing.T) {
 	}
 	for settled := false; !settled; {
 		select {
-		case view := <-previews:
-			settled = view.PhotoFolder && view.Entry.Metadata.ISO == 800
+		case preview := <-previews:
+			preview.apply()
+			settled = preview.view.PhotoFolder && preview.view.Entry.Metadata.ISO == 800
 		case <-waitCtx.Done():
 			t.Fatal("preview never showed a.jpg with its metadata")
 		}
