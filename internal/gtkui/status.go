@@ -64,7 +64,15 @@ func (a *app) watchStatus() {
 			}
 		})
 	})
-	a.unsubscribe = func() { stopStatus(); stopMetadata() }
+	// Child Folder sizes arrive the same way and update the Size cells.
+	stopSizes := explorer.OnFolderSizesChanged(func(update core.FolderSizesUpdate) {
+		glib.IdleAdd(func() {
+			if explorer == a.explorer {
+				a.applyMetadata(update.Changed)
+			}
+		})
+	})
+	a.unsubscribe = func() { stopStatus(); stopMetadata(); stopSizes() }
 }
 
 func (a *app) refreshSummary() {

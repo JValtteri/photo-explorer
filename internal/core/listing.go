@@ -39,6 +39,11 @@ type Explorer struct {
 	scanGen      uint64
 	listeners    map[uint64]func(StatusBar)
 	listenerGen  uint64
+
+	// childSizes measures the child Folders of the shown Folder, and of
+	// Folders left within the grace period, by Folder.
+	childSizes    map[string]*childSizeGroup
+	sizeListeners map[uint64]func(FolderSizesUpdate)
 }
 
 func newExplorer(files FileSystem) *Explorer {
@@ -52,6 +57,8 @@ func newExplorer(files FileSystem) *Explorer {
 		listeners:    make(map[uint64]func(StatusBar)),
 
 		metaListeners: make(map[uint64]func(MetadataUpdate)),
+		childSizes:    make(map[string]*childSizeGroup),
+		sizeListeners: make(map[uint64]func(FolderSizesUpdate)),
 	}
 }
 

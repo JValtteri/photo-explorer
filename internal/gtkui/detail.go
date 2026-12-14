@@ -213,6 +213,7 @@ func (a *app) show(entries []core.Entry) {
 // Field sort with selection and scroll position kept, and the columns
 // switch when the Folder turns into a Photo Folder. changed lists the Paths
 // core reported; the preview refreshes when one of them is selected.
+// Child Folder sizes measured in the background are applied the same way.
 func (a *app) applyMetadata(changed []string) {
 	latest := a.explorer.Entries()
 	if a.explorer.CurrentFolder() != a.shownFolder || !samePathSet(latest, a.entries) {

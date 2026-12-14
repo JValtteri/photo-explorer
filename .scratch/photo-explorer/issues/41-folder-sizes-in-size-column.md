@@ -4,7 +4,7 @@
 
 **Blocked by:** 40
 
-**Status:** ready-for-agent
+**Status:** split into 46, 47 and 48
 
 - [ ] Core calculates child folder sizes in the background with bounded workers, reusing the Folder Size scanner. Results stream to the UI like progressive metadata, and the scans are cancelled when the user leaves the folder (same grace rules).
 - [ ] The Size column shows "calculating…" while a folder's size is unknown, the size when it is done, and "—" if it was cancelled. Sorting by Size uses the calculated sizes, with unknown sizes last.
@@ -13,3 +13,5 @@
 - [ ] Core tests and a smoke check cover it.
 
 ## Comments
+
+- Split into three tickets: 46 (core streams child Folder sizes into the Size column, with grace cancellation and Size sorting), 47 (session cache and invalidation) and 48 (Preferences switch). The boxes here are ticked by those tickets.

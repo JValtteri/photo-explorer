@@ -68,6 +68,11 @@ type Metadata struct {
 	Modified    time.Time
 	Owner       string
 	Permissions string
+	// FolderSize is set on a child Folder whose size is measured in the
+	// background: Size then holds the measured size once it is Ready, and
+	// the Size Field has no value until then. It is empty for Files and for
+	// Folders that are not measured, whose Size is the listed size.
+	FolderSize FolderSizeState
 
 	DateTaken    time.Time
 	Camera       string
@@ -100,6 +105,10 @@ func (m Metadata) fieldValue(field MetadataField) any {
 		}
 	case SizeField:
 		// Zero is a real byte count for an empty File, not a missing value.
+		// A Folder still being measured has no value, so it sorts last.
+		if m.FolderSize != "" && m.FolderSize != FolderSizeReady {
+			return nil
+		}
 		return m.Size
 	case CreatedField:
 		if !m.Created.IsZero() {
@@ -170,6 +179,14 @@ func (m Metadata) FieldText(field MetadataField) string {
 	value := m.fieldValue(field)
 	switch v := value.(type) {
 	case nil:
+		if field == SizeField {
+			switch m.FolderSize {
+			case FolderSizeCalculating:
+				return CalculatingText
+			case FolderSizeCancelled:
+				return CancelledSizeText
+			}
+		}
 		return ""
 	case string:
 		return v
