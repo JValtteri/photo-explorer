@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jvaltteri/photo-explorer/internal/adapters/localfs"
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
@@ -169,4 +170,50 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// TestGioFSPermissionsMatchLocal compares the Permissions text of both
+// adapters for a setgid file and a sticky folder (like /tmp), via Stat and List.
+func TestGioFSPermissionsMatchLocal(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f.txt")
+	sticky := filepath.Join(dir, "sticky")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(file, 0o644|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(sticky, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sticky, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	gfs, lfs := &gioFS{}, localfs.New()
+	want := map[string]string{"f.txt": "grw-r--r--", "sticky": "dtrwxrwxrwx"}
+	for name, text := range want {
+		p := filepath.Join(dir, name)
+		g, err := gfs.Stat(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := lfs.Stat(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Permissions != l.Permissions || g.Permissions != text {
+			t.Errorf("%s: gio %q, local %q, want %q", name, g.Permissions, l.Permissions, text)
+		}
+	}
+	listed, err := gfs.List(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fi := range listed {
+		if fi.Permissions != want[fi.Name] {
+			t.Errorf("List %s = %q, want %q", fi.Name, fi.Permissions, want[fi.Name])
+		}
+	}
 }

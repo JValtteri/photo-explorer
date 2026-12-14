@@ -29,9 +29,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/core/gerror"
@@ -107,20 +109,40 @@ func (g *gioFS) describe(location string, info *gio.FileInfo) core.FileInfo {
 	return fi
 }
 
+// modeString formats GIO's unix::mode (a raw st_mode) exactly as the local
+// adapter does, by converting it to an fs.FileMode the way os.Stat does and
+// using FileMode.String, so setuid, setgid and sticky bits show up too.
+// dir marks a folder when a backend reports permission bits without type bits.
 func modeString(mode uint32, dir bool) string {
-	const rwx = "rwxrwxrwx"
-	b := []byte("-")
-	if dir {
-		b[0] = 'd'
-	}
-	for i := 0; i < 9; i++ {
-		if mode&(1<<uint(8-i)) != 0 {
-			b = append(b, rwx[i])
-		} else {
-			b = append(b, '-')
+	m := fs.FileMode(mode & 0o777)
+	switch mode & syscall.S_IFMT {
+	case syscall.S_IFDIR:
+		m |= fs.ModeDir
+	case syscall.S_IFLNK:
+		m |= fs.ModeSymlink
+	case syscall.S_IFIFO:
+		m |= fs.ModeNamedPipe
+	case syscall.S_IFSOCK:
+		m |= fs.ModeSocket
+	case syscall.S_IFBLK:
+		m |= fs.ModeDevice
+	case syscall.S_IFCHR:
+		m |= fs.ModeDevice | fs.ModeCharDevice
+	case 0:
+		if dir {
+			m |= fs.ModeDir
 		}
 	}
-	return string(b)
+	if mode&syscall.S_ISUID != 0 {
+		m |= fs.ModeSetuid
+	}
+	if mode&syscall.S_ISGID != 0 {
+		m |= fs.ModeSetgid
+	}
+	if mode&syscall.S_ISVTX != 0 {
+		m |= fs.ModeSticky
+	}
+	return m.String()
 }
 
 func (g *gioFS) List(ctx context.Context, folder string) ([]core.FileInfo, error) {

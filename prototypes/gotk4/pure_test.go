@@ -73,6 +73,12 @@ func TestModeString(t *testing.T) {
 	if got := modeString(0o755, true); got != "drwxr-xr-x" {
 		t.Errorf("got %q", got)
 	}
+	if got := modeString(0o041777, true); got != "dtrwxrwxrwx" {
+		t.Errorf("sticky folder = %q", got)
+	}
+	if got := modeString(0o106755, false); got != "ugrwxr-xr-x" {
+		t.Errorf("setuid+setgid file = %q", got)
+	}
 	if got := modeString(0o640, false); got != "-rw-r-----" {
 		t.Errorf("got %q", got)
 	}
