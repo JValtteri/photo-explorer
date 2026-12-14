@@ -117,7 +117,11 @@ func (a *app) loadTreeNode(p string) {
 				return
 			}
 			if err != nil {
-				log.Printf("tree: list %s: %v", p, err)
+				// A Folder the user may not read (many under /) just
+				// loses its expander; other failures are worth a log line.
+				if !isPermissionDenied(err) {
+					log.Printf("tree: list %s: %v", p, err)
+				}
 				paths = nil
 			}
 			a.applyTreeNode(p, paths)

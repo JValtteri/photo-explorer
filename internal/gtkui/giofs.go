@@ -402,6 +402,14 @@ func deleteTree(ctx context.Context, f *gio.File) error {
 	return f.Delete(ctx)
 }
 
+// isPermissionDenied reports G_IO_ERROR_PERMISSION_DENIED, which listing a
+// Folder the user may not read returns.
+func isPermissionDenied(err error) bool {
+	var gerr *gerror.GError
+	return errors.As(err, &gerr) && gerr.Quark() == uint32(gio.IOErrorQuark()) &&
+		gerr.ErrorCode() == int(gio.IOErrorPermissionDenied)
+}
+
 // isNotMounted reports G_IO_ERROR_NOT_MOUNTED, which GVfs returns for an
 // sftp:// or davs:// URI until g_file_mount_enclosing_volume has run.
 func isNotMounted(err error) bool {

@@ -217,3 +217,28 @@ func TestGioFSPermissionsMatchLocal(t *testing.T) {
 		}
 	}
 }
+
+// The tree skips logging a Folder the user may not read (ticket 38), so the
+// error from listing one must be recognisable; other errors must not be.
+func TestGioFSListPermissionDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any folder")
+	}
+	dir := fixture(t)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o755)
+	ctx := context.Background()
+	explorer, err := core.NewExplorer(ctx, &gioFS{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := explorer.ChildFolders(ctx, locked); !isPermissionDenied(err) {
+		t.Errorf("locked folder: isPermissionDenied(%v) = false", err)
+	}
+	if _, err := explorer.ChildFolders(ctx, filepath.Join(dir, "missing")); err == nil || isPermissionDenied(err) {
+		t.Errorf("missing folder: err %v, want a non-permission error", err)
+	}
+}
