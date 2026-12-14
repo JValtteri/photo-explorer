@@ -2,7 +2,13 @@ package main
 
 // #cgo pkg-config: gio-2.0
 // #include <gio/gio.h>
+// #include <stdint.h>
 // #include <stdlib.h>
+//
+// /* The GObject pointer arrives as a uintptr from gotk4; converting it here
+//    rather than through unsafe.Pointer in Go keeps go vet quiet. gotk4 holds
+//    a reference for as long as the *gio.File is alive. */
+// static GFile *proto_gfile(uintptr_t p) { return (GFile *)p; }
 //
 // /* gotk4 does not generate g_file_copy/g_file_move (they take a progress
 //    callback), so the prototype calls them directly with no progress. */
@@ -23,10 +29,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	"github.com/diamondburned/gotk4/pkg/core/gerror"
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -312,6 +318,8 @@ func gfileCopy(src, dst *gio.File, move bool) (int, error) {
 		m = 1
 	}
 	msg := C.proto_copy(gfilePtr(src), gfilePtr(dst), m)
+	runtime.KeepAlive(src)
+	runtime.KeepAlive(dst)
 	if msg == nil {
 		return 0, nil
 	}
@@ -323,7 +331,7 @@ func gfileCopy(src, dst *gio.File, move bool) (int, error) {
 }
 
 func gfilePtr(f *gio.File) *C.GFile {
-	return (*C.GFile)(unsafe.Pointer(coreglib.InternObject(f).Native()))
+	return C.proto_gfile(C.uintptr_t(coreglib.InternObject(f).Native()))
 }
 
 func (g *gioFS) TrashAvailable(ctx context.Context, p string) (bool, error) {

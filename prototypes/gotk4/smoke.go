@@ -120,7 +120,7 @@ func (a *app) runSmoke() {
 		a.smokeColumns(fail, func() {
 			a.smokeNavigation(fail, func() {
 				a.smokeTree(fail, func() {
-					a.smokePreview(fail, func() { a.smokePrefs(fail, func() { a.smokeOps(fail, a.smokeFinish) }) })
+					a.smokePreview(fail, func() { a.smokePrefs(fail, func() { a.smokePolish(fail, func() { a.smokeOps(fail, a.smokeFinish) }) }) })
 				})
 			})
 		})

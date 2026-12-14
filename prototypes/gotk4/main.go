@@ -6,13 +6,15 @@
 // folder tree), detail.go (the ColumnView, icons, activation),
 // columns.go (profile columns, header sorting, column chooser, widths),
 // preview.go (the preview panel), prefs.go (the preferences window),
-// dnd.go (drag and drop),
+// dnd.go (drag and drop), focus.go (Tab between panes, type-ahead),
+// winstate.go (window size, tree state, app icon),
 // ops.go (context menu, actions, file operations),
 // clipboard.go (copy/cut/paste), status.go (status bar), smoke.go (-smoke).
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -78,6 +80,9 @@ type app struct {
 	// Preview panel (preview.go).
 	pv previewUI
 
+	// Keyboard (focus.go).
+	typeahead typeahead
+
 	// Preferences window (prefs.go).
 	prefs    prefsUI
 	mainMenu *gtk.MenuButton
@@ -127,6 +132,7 @@ func main() {
 		treeCells: map[uintptr]*treeCell{}, treeRowRoots: map[uintptr]*treeCell{},
 	}
 	a.home, _ = os.UserHomeDir()
+	glib.SetApplicationName("Photo Explorer")
 	a.gapp = gtk.NewApplication("io.github.jvaltteri.PhotoExplorerGtkProto", gio.ApplicationNonUnique)
 	a.gapp.ConnectActivate(func() {
 		if a.smoke {
@@ -137,6 +143,7 @@ func main() {
 				log.Fatal(err)
 			}
 			os.Setenv("XDG_CONFIG_HOME", dir)
+			os.Setenv("XDG_CACHE_HOME", dir) // the app icon goes there
 			a.smokeConfig = dir
 		}
 		a.config = config.NewXDG()
@@ -164,12 +171,22 @@ func (a *app) run(what string, action func(context.Context) ([]core.Entry, error
 				return
 			}
 			if err != nil {
-				a.setStatus(what + ": " + err.Error())
+				a.reportError(what, err)
 				return
 			}
 			a.show(entries)
 		})
 	}()
+}
+
+// reportError shows a failed core call in the status bar. A navigation
+// superseded by a newer one comes back as context.Canceled; that is not an
+// error the user needs to see.
+func (a *app) reportError(what string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	a.setStatus(what + ": " + err.Error())
 }
 
 func (a *app) navigateTo(folder string) {
@@ -222,7 +239,7 @@ func (a *app) openLocation(arg string) {
 				return
 			}
 			if err != nil {
-				a.setStatus("open: " + err.Error())
+				a.reportError("open", err)
 				return
 			}
 			a.show(entries)

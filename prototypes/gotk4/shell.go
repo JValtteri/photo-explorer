@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log"
+
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -19,8 +21,15 @@ columnview > listview > row > cell { padding: 3px 6px; }
 
 func (a *app) build() {
 	a.win = gtk.NewApplicationWindow(a.gapp)
-	a.win.SetTitle("Photo Explorer — GTK4 prototype")
-	a.win.SetDefaultSize(1000, 650)
+	a.win.SetTitle("Photo Explorer")
+	state := a.restoreWindowState()
+	a.installAppIcon()
+	a.win.ConnectCloseRequest(func() bool {
+		if err := a.saveWindowState(); err != nil {
+			log.Print("save window state: ", err)
+		}
+		return false
+	})
 	a.buildActions()
 
 	css := gtk.NewCSSProvider()
@@ -42,6 +51,10 @@ func (a *app) build() {
 	box.Append(a.buildStatusBar())
 	a.win.SetChild(box)
 	a.win.AddController(a.shortcuts())
+	a.win.AddController(a.paneKeys())
+	if state.TreeHidden {
+		a.setTreeVisible(false)
+	}
 	a.win.Present()
 }
 

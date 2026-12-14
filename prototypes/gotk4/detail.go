@@ -49,6 +49,7 @@ func (a *app) buildDetail() gtk.Widgetter {
 	a.buildContextMenu()
 	// activate fires on double-click and Enter.
 	a.view.ConnectActivate(a.activate)
+	a.view.AddController(a.listKeys())
 
 	a.scroll = gtk.NewScrolledWindow()
 	a.scroll.SetVExpand(true)

@@ -94,16 +94,35 @@ func (a *app) fieldsEdited(p fieldProfile, err error) {
 	})
 }
 
-// refreshPreviewFields renders the selection again so the panel shows the
-// new field list. Core builds the fields with the render; a developed RAW
-// is developed again rather than falling back to the embedded preview.
+// refreshPreviewFields shows the new field list. For a single Entry the
+// fields are rebuilt from its Metadata without a new render, so a developed
+// RAW stays developed and nothing is decoded again; core has no fields-only
+// refresh, and its View keeps the old list until the next focus. A Pile is
+// focused again (core aggregates its fields with the render).
 func (a *app) refreshPreviewFields() {
-	view := a.pv.panel.View()
-	if a.pv.box.Visible() && view.Mode == core.PreviewDeveloped && view.Pile == nil && view.Entry.Path != "" {
-		a.developPreview()
+	pv := &a.pv
+	if !pv.box.Visible() {
+		return
+	}
+	view := pv.panel.View()
+	if view.Pile == nil && view.Entry.Path != "" {
+		entry := view.Entry
+		if e, ok := a.byPath[entry.Path]; ok {
+			entry = e // carries Photo metadata streamed in since the render
+		}
+		a.renderFields(previewFields(entry, pv.panel.Fields(view.PhotoFolder)))
 		return
 	}
 	a.focusPreview()
+}
+
+// previewFields builds a single Entry's preview fields as core does.
+func previewFields(e core.Entry, fields []core.MetadataField) []core.PreviewField {
+	out := make([]core.PreviewField, 0, len(fields))
+	for _, f := range fields {
+		out = append(out, core.PreviewField{Name: f, Text: e.Metadata.FieldText(f)})
+	}
+	return out
 }
 
 type prefsUI struct {

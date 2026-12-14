@@ -144,6 +144,7 @@ func (a *app) buildPreview(detail gtk.Widgetter) gtk.Widgetter {
 	pv.box.SetMarginStart(6)
 	pv.box.SetMarginEnd(6)
 	pv.box.SetSizeRequest(int(core.MinPreviewWidth), -1)
+	pv.box.SetFocusable(true) // a Tab stop even when nothing in it is (focus.go)
 	pv.box.Append(header)
 	pv.box.Append(pv.stack)
 	pv.box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
@@ -333,9 +334,9 @@ func (a *app) showPreview(s shownPreview) {
 	a.renderFields(view.Fields)
 	pv.status.SetText(view.Status)
 	pv.develop.SetSensitive(view.Pile == nil && core.IsRawName(view.Entry.Name) && view.Mode != core.PreviewDeveloped)
-	if view.Status != "" {
-		a.setStatus(view.Status)
-	}
+	// The preview's own problems ("unsupported Photo preview") stay in the
+	// panel's status line, as in the Fyne UI; the window status bar keeps
+	// the last operation's result instead of having it overwritten.
 	pv.shows++
 }
 
