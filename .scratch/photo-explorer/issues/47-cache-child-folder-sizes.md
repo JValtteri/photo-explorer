@@ -2,7 +2,7 @@
 
 **What to do:** Second slice of ticket 41. Keep the child Folder sizes from ticket 46 per path for the session, so going back to a Folder (after the grace period) does not rescan its child Folders right away.
 
-**Blocked by:** 46
+**Blocked by:** 46, 49
 
 **Status:** ready-for-agent
 
