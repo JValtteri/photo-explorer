@@ -285,11 +285,12 @@ func (a *app) showRows(entries []core.Entry) {
 	if samePlace {
 		scrollTo = vadj.Value()
 	}
-	if len(paths) == 0 {
-		a.dropListFocus()
-	}
+	refocus := len(paths) == 0 && a.dropListFocus()
 	a.splices++
 	a.model.Splice(0, a.model.NItems(), paths)
+	if refocus {
+		glib.IdleAdd(a.focusEmptyList)
+	}
 	for i, p := range paths {
 		if selected[p] {
 			a.sel.SelectItem(uint(i), false)
@@ -301,17 +302,35 @@ func (a *app) showRows(entries []core.Entry) {
 }
 
 // dropListFocus clears the keyboard focus when it is on a list row that an
-// empty listing is about to destroy (ticket 45). An empty list cannot take
-// the focus back, so GTK 4.18 moves it Tab-forward from the window, often
+// empty listing is about to destroy (ticket 45). GTK 4.18 does not hand it
+// to the emptied list but moves it Tab-forward from the window, often
 // onto a selectable preview label; gtk_label_grab_focus then checks the old
 // focus after the window dropped its last reference to the destroyed row,
 // a use-after-free that logs a gtk_widget_is_ancestor critical.
-func (a *app) dropListFocus() {
+// It reports whether it did.
+func (a *app) dropListFocus() bool {
+	if !a.listHasFocus() {
+		return false
+	}
+	a.win.SetFocus(nil)
+	return true
+}
+
+// listHasFocus reports whether the keyboard focus is in the list view.
+func (a *app) listHasFocus() bool {
 	focus := a.win.Focus()
 	if focus == nil {
-		return
+		return false
 	}
-	if w := gtk.BaseWidget(focus); widgetID(focus) == widgetID(a.view) || w.IsAncestor(a.view) {
-		a.win.SetFocus(nil)
+	return widgetID(focus) == widgetID(a.view) || gtk.BaseWidget(focus).IsAncestor(a.view)
+}
+
+// focusEmptyList gives the focus dropListFocus cleared back to the list
+// view, so Backspace, Alt+Up, Ctrl+L and typing work as before. Being
+// empty, the list keeps the focus itself. Something that took the focus
+// meanwhile keeps it.
+func (a *app) focusEmptyList() {
+	if a.win.Focus() == nil {
+		a.view.GrabFocus()
 	}
 }

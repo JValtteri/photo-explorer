@@ -220,6 +220,12 @@ func (a *app) smokeOps(fail func(string, ...any), done func()) {
 		a.selectPaths(in("z.txt"))
 		key(gdk.KEY_c, ctrl)
 		a.afterShow = func() {
+			// The empty Folder's list keeps the focus (ticket 45).
+			if !a.listHasFocus() {
+				fail("empty Folder: focus left the list view")
+			} else {
+				log.Printf("smoke: empty Folder keeps the focus in the list view")
+			}
 			afterOp(func() {
 				if !exists(in("sub", "z.txt")) || !exists(in("z.txt")) {
 					fail("copy-paste: sub/z.txt=%v z.txt=%v", exists(in("sub", "z.txt")), exists(in("z.txt")))
@@ -229,6 +235,7 @@ func (a *app) smokeOps(fail func(string, ...any), done func()) {
 			})
 			pasteKey(false, in("z.txt"))
 		}
+		a.view.GrabFocus()
 		a.navigateTo(in("sub"))
 	}, func() {
 		a.afterShow = func() {

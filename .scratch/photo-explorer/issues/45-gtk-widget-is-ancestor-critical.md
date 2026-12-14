@@ -13,3 +13,4 @@
 ## Comments
 
 - Fixed in `showRows` (detail.go). Before a listing that leaves the list empty, `dropListFocus` clears the window focus if it is in the list, so no destroyed row is the focus widget and GTK's Tab-forward fallback never runs. Before the fix it reproduced in 1 of 3 plain smoke runs and in 2 gdb runs. After it, 12 smoke runs in a row passed with no critical.
+- Follow-up: clearing the focus left no widget with focus in an empty Folder, which broke the keyboard there. `focusEmptyList` now gives the focus back to the empty list view in an idle callback, so Backspace, Alt+Up, Ctrl+L and typing keep working. The smoke now checks that the list view has the focus after it opens the empty Folder `sub`.
