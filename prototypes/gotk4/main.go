@@ -31,10 +31,15 @@ import (
 )
 
 type app struct {
-	ctx      context.Context
+	ctx      context.Context // the app's lifetime
 	gapp     *gtk.Application
 	fs       *gioFS
 	explorer *core.Explorer
+	// exCtx is the current Explorer's context: listings, metadata reads and
+	// Folder Size scans run on it. Core has no Close, so switching location
+	// cancels it to stop the old Explorer's background work.
+	exCtx    context.Context
+	exCancel context.CancelFunc
 
 	win *gtk.ApplicationWindow
 
@@ -163,9 +168,9 @@ func main() {
 
 // run executes a blocking core call off the main loop and shows the result.
 func (a *app) run(what string, action func(context.Context) ([]core.Entry, error)) {
-	explorer := a.explorer
+	explorer, ctx := a.explorer, a.exCtx
 	go func() {
-		entries, err := action(a.ctx)
+		entries, err := action(ctx)
 		glib.IdleAdd(func() {
 			if explorer != a.explorer {
 				return
@@ -211,25 +216,31 @@ func (a *app) openLocation(arg string) {
 		fs := &gioFS{root: root}
 		// Preferences are shared with the Fyne app through the same XDG
 		// file. Photo metadata is read through the GIO adapter.
-		explorer, err := core.NewExplorer(a.ctx, fs,
+		ctx, cancel := context.WithCancel(a.ctx)
+		explorer, err := core.NewExplorer(ctx, fs,
 			core.WithConfiguration(a.config),
 			core.WithMetadataReader(metadata.New(fs)),
 			core.WithMetadataWorkers(4),
 		)
 		if err != nil {
+			cancel()
 			a.setStatus(err.Error())
 			return
 		}
-		a.fs, a.explorer = fs, explorer
+		// Stop the old Explorer before the new one starts listing.
+		if a.exCancel != nil {
+			a.exCancel()
+		}
+		a.fs, a.explorer, a.exCtx, a.exCancel = fs, explorer, ctx, cancel
 		a.shownFolder = ""
 		a.watchStatus()
 		a.resetTree()
 		a.pv.previewer.set(fs)
 		a.clearPreview()
 	}
-	explorer := a.explorer
+	explorer, ctx := a.explorer, a.exCtx
 	go func() {
-		entries, err := explorer.Open(a.ctx, p)
+		entries, err := explorer.Open(ctx, p)
 		glib.IdleAdd(func() {
 			if explorer != a.explorer {
 				return

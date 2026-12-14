@@ -103,10 +103,10 @@ func (a *app) loadTreeNode(p string) {
 		return
 	}
 	n.loading = true
-	explorer, gen := a.explorer, a.treeGen
+	explorer, ctx, gen := a.explorer, a.exCtx, a.treeGen
 	go func() {
 		a.treeLoads <- struct{}{}
-		folders, err := explorer.ChildFolders(a.ctx, p)
+		folders, err := explorer.ChildFolders(ctx, p)
 		<-a.treeLoads
 		paths := make([]string, len(folders))
 		for i, f := range folders {

@@ -238,11 +238,14 @@ func (a *app) selectAndReveal(paths []string) {
 // select; on failure the list is refreshed anyway and the error goes to the
 // status bar. Nothing here is modal.
 func (a *app) operate(what string, action func(context.Context) ([]core.Entry, error), selected func() []string, done string) {
-	explorer := a.explorer
+	// The file operation itself runs on the app's context so a location
+	// switch does not abort a half-done copy or delete; the fallback Refresh
+	// belongs to the Explorer and stops with it.
+	explorer, ctx := a.explorer, a.exCtx
 	go func() {
 		entries, err := action(a.ctx)
 		if err != nil {
-			entries, _ = explorer.Refresh(a.ctx)
+			entries, _ = explorer.Refresh(ctx)
 		}
 		glib.IdleAdd(func() {
 			if explorer != a.explorer {

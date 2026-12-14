@@ -44,7 +44,7 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
     Pass: the Entry disappears from the list and shows up in Dolphin's `trash:/` with Restore available. Restore puts it back.
 
 11. **GVfs location.** Press Ctrl+L, type `sftp://user@host/some/folder` (or `davs://host/path`) and press Enter. Alternatively, start with that URI as the argument.
-    Pass: a GTK password dialog appears if the location is not mounted yet. Then the remote Folder lists, the first breadcrumb shows `sftp://user@host`, and sorting and double-click navigation work. Optionally, copy a File into it with Ctrl+C / Ctrl+V and trash a remote File (many sftp servers have no trash, which is reported in the status line).
+    Pass: a GTK password dialog appears if the location is not mounted yet. Then the remote Folder lists, the first breadcrumb shows `sftp://user@host`, and sorting and double-click navigation work. Optionally, copy a File into it with Ctrl+C / Ctrl+V and trash a remote File (many sftp servers have no trash, which is reported in the status line). Then, while a remote Folder with many Photos is still filling in metadata, press Ctrl+L and open a local Folder (ticket 31): the local Folder lists at once, nothing from the remote Folder appears in the list, tree or status bar, and network activity to the host stops soon after.
 
 12. **Toolbar and history (ticket 21).** In `~/pe-proto`, double-click `in/`, then use the Back, Forward and Up toolbar buttons, then Alt+Left, Alt+Right, Alt+Up and Backspace.
     Pass: Back and Forward are greyed out when there is no history in that direction, and Up is greyed out at `/`. Backspace and Alt+Up go to the parent. Each step updates the breadcrumbs and the window title.

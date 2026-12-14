@@ -120,7 +120,11 @@ func (a *app) runSmoke() {
 		a.smokeColumns(fail, func() {
 			a.smokeNavigation(fail, func() {
 				a.smokeTree(fail, func() {
-					a.smokePreview(fail, func() { a.smokePrefs(fail, func() { a.smokePolish(fail, func() { a.smokeOps(fail, a.smokeFinish) }) }) })
+					a.smokePreview(fail, func() {
+						a.smokePrefs(fail, func() {
+							a.smokePolish(fail, func() { a.smokeOps(fail, func() { a.smokeLocationSwitch(fail, a.smokeFinish) }) })
+						})
+					})
 				})
 			})
 		})
@@ -494,6 +498,32 @@ func (a *app) smokeTreeRows(fail func(string, ...any)) {
 	} else {
 		log.Printf("smoke: tree toggle ok (width %d)", width)
 	}
+}
+
+// smokeLocationSwitch checks that switching to another mount cancels the old
+// Explorer's context before the new one lists, so its metadata reads and
+// Folder Size scans stop (ticket 31). trash:/// is a GIO root that needs no
+// network; its listing is never shown because the smoke switches straight
+// back to the start Folder.
+func (a *app) smokeLocationSwitch(fail func(string, ...any), done func()) {
+	start, first := a.explorer.CurrentFolder(), a.exCtx
+	a.openLocation("trash:///")
+	second := a.exCtx
+	if first.Err() == nil || second.Err() != nil {
+		fail("location switch: old context err=%v, new context err=%v", first.Err(), second.Err())
+	}
+	a.afterShow = func() {
+		switch {
+		case second.Err() == nil:
+			fail("location switch back: trash:/// context not cancelled")
+		case a.exCtx.Err() != nil || a.explorer.CurrentFolder() != start:
+			fail("location switch back: at %q, context err=%v", a.explorer.CurrentFolder(), a.exCtx.Err())
+		default:
+			log.Printf("smoke: location switch ok (old Explorer contexts cancelled)")
+		}
+		done()
+	}
+	a.openLocation(start)
 }
 
 func (a *app) smokeFinish() {

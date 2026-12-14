@@ -227,9 +227,9 @@ func (a *app) applyMetadata(changed []string) {
 // whenMetadataSettled runs fn on the main loop once the current listing's
 // background metadata has been read and its updates applied.
 func (a *app) whenMetadataSettled(fn func()) {
-	explorer := a.explorer
+	explorer, ctx := a.explorer, a.exCtx
 	go func() {
-		_ = explorer.WaitForMetadata(a.ctx)
+		_ = explorer.WaitForMetadata(ctx)
 		// Updates were queued on the main loop before the wait ended, so
 		// this idle callback runs after them.
 		glib.IdleAdd(fn)
