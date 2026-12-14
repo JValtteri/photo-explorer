@@ -30,7 +30,7 @@ func (a *app) build() {
 	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
 	a.paned = gtk.NewPaned(gtk.OrientationHorizontal)
 	a.paned.SetStartChild(a.buildTree())
-	a.paned.SetEndChild(a.buildDetail())
+	a.paned.SetEndChild(a.buildPreview(a.buildDetail()))
 	a.paned.SetResizeStartChild(false)
 	a.paned.SetShrinkStartChild(false)
 	a.paned.SetPosition(a.treeWidth)
@@ -82,6 +82,8 @@ func (a *app) buildToolbar() gtk.Widgetter {
 	bar.Append(iconButton("edit-cut-symbolic", "Cut (Ctrl+X)", func() { a.copySelection(true) }))
 	bar.Append(iconButton("edit-paste-symbolic", "Paste (Ctrl+V)", a.paste))
 	bar.Append(iconButton("user-trash-symbolic", "Move to Trash (Delete)", a.trashSelection))
+	bar.Append(gtk.NewSeparator(gtk.OrientationVertical))
+	bar.Append(a.buildPreviewToggle())
 	return bar
 }
 
@@ -235,6 +237,8 @@ func (a *app) shortcuts() *gtk.EventControllerKey {
 			a.trashSelection()
 		case keyval == gdk.KEY_F9:
 			a.setTreeVisible(!a.treeScroll.Visible())
+		case keyval == gdk.KEY_F11:
+			a.setPreviewOpen(!a.pv.box.Visible())
 		case keyval == gdk.KEY_F5:
 			a.run("refresh", a.explorer.Refresh)
 		default:

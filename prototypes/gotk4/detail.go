@@ -33,7 +33,10 @@ type cell struct {
 func (a *app) buildDetail() gtk.Widgetter {
 	a.model = gtk.NewStringList(nil)
 	a.sel = gtk.NewMultiSelection(a.model)
-	a.sel.ConnectSelectionChanged(func(_, _ uint) { a.explorer.SetSelection(a.selectedPaths()) })
+	a.sel.ConnectSelectionChanged(func(_, _ uint) {
+		a.explorer.SetSelection(a.selectedPaths())
+		a.focusPreview()
+	})
 	a.view = gtk.NewColumnView(a.sel)
 	a.view.SetShowColumnSeparators(true)
 	a.view.SetReorderable(true) // header drags; see onColumnsChanged

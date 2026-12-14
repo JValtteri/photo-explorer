@@ -117,7 +117,7 @@ func (a *app) runSmoke() {
 			log.Printf("smoke: status bar ok (%q)", got)
 		}
 		a.smokeColumns(fail, func() {
-			a.smokeNavigation(fail, func() { a.smokeTree(fail, a.smokeFinish) })
+			a.smokeNavigation(fail, func() { a.smokeTree(fail, func() { a.smokePreview(fail, a.smokeFinish) }) })
 		})
 	})
 }
@@ -198,7 +198,9 @@ func (a *app) smokeColumns(fail func(string, ...any), done func()) {
 	fields := func() []core.MetadataField { return a.explorer.Profile(profile).Fields }
 
 	header := gtk.BaseWidget(a.view.FirstChild())
-	hx, hy := float64(header.Width())/2, float64(header.Height())/2
+	// The header can be wider than the visible list (the preview panel takes
+	// room); aim at the middle of the visible part.
+	hx, hy := float64(min(header.Width(), a.view.Width()))/2, float64(header.Height())/2
 	if !a.isHeaderAt(hx, hy) || a.isHeaderAt(hx, float64(header.Height())+8) {
 		fail("header hit-test: header=%v row=%v", a.isHeaderAt(hx, hy), a.isHeaderAt(hx, float64(header.Height())+8))
 	}

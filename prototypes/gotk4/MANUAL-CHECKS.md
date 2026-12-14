@@ -1,4 +1,4 @@
-# GTK4 prototype: manual checks (tickets 17, 21, 22, 23)
+# GTK4 prototype: manual checks (tickets 17, 21, 22, 23, 24)
 
 The prototype is its own Go module, so the main module's `go build ./...` and `go test ./...` never build it. It needs the GTK 4 and GLib dev packages, which are already installed here. gotk4 v0.3.1 is pinned because v0.4.x needs GLib 2.86, and this machine has 2.84. The first build compiles all of gotk4 and takes about 10 minutes, mostly one serial C compile of the GTK bindings. Later builds take about 5 seconds.
 
@@ -13,7 +13,7 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
    go test . && go build -o gotk4-proto .
    ./gotk4-proto -smoke ~/Pictures          # any Folder with 3+ Entries
    ```
-   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`. With a child Folder in the start Folder, the smoke log also shows `open Folder`, `back`, `forward` and `up` steps; otherwise `navigation skipped`. The `columns` and `sort` lines check that the columns match core's profile (fields, order, widths, numeric alignment, blank fields) after every navigation, the ascending → descending → default header cycle and its arrow, the column chooser (show, move, hide), a header drag, a debounced width save, that a second Explorer on the same config sees the sort, fields and widths, and that a refresh updates rows in place. Run it once on a Folder with Photos (`../../test-data`) and once on a Regular Folder. The `tree` lines check that the folder tree selects the current Folder, that selecting a child row navigates, drop hit-testing on tree rows, that empty Folders have no expander, and the tree toggle.
+   Pass: the tests print `ok`. The smoke run briefly shows a window and then prints `SMOKE PASS`. With a child Folder in the start Folder, the smoke log also shows `open Folder`, `back`, `forward` and `up` steps; otherwise `navigation skipped`. The `columns` and `sort` lines check that the columns match core's profile (fields, order, widths, numeric alignment, blank fields) after every navigation, the ascending → descending → default header cycle and its arrow, the column chooser (show, move, hide), a header drag, a debounced width save, that a second Explorer on the same config sees the sort, fields and widths, and that a refresh updates rows in place. Run it once on a Folder with Photos (`../../test-data`) and once on a Regular Folder. The `tree` lines check that the folder tree selects the current Folder, that selecting a child row navigates, drop hit-testing on tree rows, that empty Folders have no expander, and the tree toggle. The `preview` lines check that the panel opens at the stored width, that a quickly replaced selection shows only the newest render, a Photo's image (upright for `portrait.CR2`) and fields, Develop RAW (or its failure keeping the embedded preview), the placeholder, a Pile preview with "multiple selected" fields, collapse/restore, and that a dragged width is saved.
 
 2. **Make a scratch Folder.** Run `mkdir -p ~/pe-proto/{in,out}; touch ~/pe-proto/{a,b,c}.jpg; ./gotk4-proto ~/pe-proto`. Keep it out of `/tmp`: GIO refuses to trash on tmpfs ("system internal mounts").
 
@@ -82,5 +82,20 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
 
 24. **Refresh keeps your place (ticket 23).** In a Folder with more Entries than fit, scroll down, select two rows and press F5.
     Pass: the selection and scroll position stay. (Core reads Photo metadata before it returns a listing, so there is no separate "metadata arrived" update to watch for; see the ticket.)
+
+25. **Preview panel (ticket 24).** Open `test-data/`. Click `portrait.CR2`, then `landscape.CR2`, then hold the Down arrow to run through the list, then select a Folder and a text File.
+    Pass: the right-hand panel shows each Photo scaled to fit, upright, with Date Taken, Camera, Lens, Exposure Time, ISO, Aperture and Resolution below it (Size, Created, Modified, Owner for a Regular Folder). Holding Down never freezes the list, and the panel ends on the row you stopped at, never an earlier one. A Folder or a File without a preview shows "No preview available".
+
+26. **Develop RAW (ticket 24).** Select a CR2 and click Develop RAW. Then select a JPEG.
+    Pass: the panel says "Developing RAW…" while the list stays usable, then shows the LibRaw rendering (often slightly different colours) and the button greys out. The button is greyed out for JPEGs, Folders and multi-selections. In a build without LibRaw (`-tags ci`) the embedded preview stays and a status message explains the failure.
+
+27. **Pile preview (ticket 24).** Ctrl-click two CR2s and a Folder, then press Ctrl+A in a Folder with many Entries.
+    Pass: a "Pile preview — N Entries" grid shows at most three decoded Photos and icons for everything else. Fields where the selected Entries differ read "multiple selected" (greyed); fields they share show the shared value.
+
+28. **Collapse, width and restart (ticket 24).** Drag the divider left of the panel, press F11 twice, click the image button at the right end of the toolbar twice, resize the window, then quit with the panel hidden and restart. Start the Fyne app too.
+    Pass: the panel hides and comes back at the width you dragged; resizing the window changes the list, not the panel. After the restart the panel is still hidden; showing it restores the width. The Fyne app shares the same open state and width (both use core's preview settings in the same preferences file). The width is limited to 200–640 pixels by core.
+
+29. **Preview on a GVfs location (ticket 24).** Open an `sftp://` or `smb://` Folder with Photos (step 11) and select a Photo.
+    Pass: the preview loads (slower than local) and the window stays responsive while it does.
 
 When you are done, record which steps passed in the ticket's Comments, tick the boxes, and choose between the two outcomes in the recommendation.

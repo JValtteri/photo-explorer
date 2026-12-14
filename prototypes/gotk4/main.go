@@ -5,6 +5,7 @@
 // Files: shell.go (window, toolbar, breadcrumbs, shortcuts), tree.go (the
 // folder tree), detail.go (the ColumnView, icons, activation, trash),
 // columns.go (profile columns, header sorting, column chooser, widths),
+// preview.go (the preview panel),
 // dnd.go (drag and drop),
 // clipboard.go (copy/cut/paste), status.go (status bar), smoke.go (-smoke).
 package main
@@ -70,6 +71,9 @@ type app struct {
 	chooser        *chooser
 	splices        int // model replacements, for the smoke test
 
+	// Preview panel (preview.go).
+	pv previewUI
+
 	// Folder tree (tree.go).
 	paned         *gtk.Paned
 	treeToggle    *gtk.ToggleButton
@@ -128,6 +132,7 @@ func main() {
 			a.smokeConfig = dir
 		}
 		a.config = config.NewXDG()
+		a.newPreviewPanel()
 		a.build()
 		a.openLocation(start)
 	})
@@ -194,6 +199,8 @@ func (a *app) openLocation(arg string) {
 		a.shownFolder = ""
 		a.watchStatus()
 		a.resetTree()
+		a.pv.previewer.set(fs)
+		a.clearPreview()
 	}
 	explorer := a.explorer
 	go func() {

@@ -157,11 +157,23 @@ type gioReader struct {
 	mu     sync.Mutex
 	stream *gio.FileInputStream
 	size   int64
+	buf    []byte
 }
 
+// Read goes through the reader's own buffer. gotk4 hands the slice to C,
+// and cgo panics when the caller's slice lives inside a struct that holds
+// Go pointers (image/jpeg's decoder buffer does).
 func (r *gioReader) Read(b []byte) (int, error) {
-	n, err := r.stream.Read(context.Background(), b)
-	if err == nil && n == 0 && len(b) > 0 {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	if r.buf == nil {
+		r.buf = make([]byte, 64<<10)
+	}
+	chunk := r.buf[:min(len(b), len(r.buf))]
+	n, err := r.stream.Read(context.Background(), chunk)
+	copy(b, chunk[:n])
+	if err == nil && n == 0 {
 		return 0, io.EOF
 	}
 	return n, err
