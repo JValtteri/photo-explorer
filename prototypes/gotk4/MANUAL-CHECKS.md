@@ -1,4 +1,6 @@
-# GTK4 prototype: manual checks (tickets 17, 21–27, 29)
+# GTK4 prototype: manual checks (tickets 17, 21–27, 29, 30)
+
+**Human-checked so far** (ticket 17, KDE Plasma Wayland, GTK 4.18.6): steps 5, 6, 7 and 10 passed. Step 11 failed only because `gvfs-backends` was not installed; retest it with GVfs installed. The clipped text tops in step 16 were seen but not decided. **Every other step (1–4, 8, 9, 11–45) is still unchecked by a human.** Ticket 30's Comments map each spec user story to these steps.
 
 The prototype is its own Go module, so the main module's `go build ./...` and `go test ./...` never build it. It needs the GTK 4 and GLib dev packages, which are already installed here. gotk4 v0.3.1 is pinned because v0.4.x needs GLib 2.86, and this machine has 2.84. The first build compiles all of gotk4 and takes about 10 minutes, mostly one serial C compile of the GTK bindings. Later builds take about 5 seconds.
 
@@ -128,4 +130,21 @@ Each run prints `drop:`, `paste:`, `clipboard formats:` and `status:` lines on s
 39. **Status bar messages (ticket 27).** Copy a File (Ctrl+C), paste it (Ctrl+V) into `~/pe-proto`, then click a text File. In a large Folder, click a child Folder and at once press Back before it lists.
     Pass: the paste result stays in the bottom-left status after the text File is selected; the preview's own message ("No preview available", or why a preview failed) shows under the preview only. The quick Back never leaves `open: context canceled` in the status bar.
 
-When you are done, record which steps passed in the ticket's Comments, tick the boxes, and choose between the two outcomes in the recommendation.
+40. **Folder size grace period (stories 23–27).** Open a large Folder (for example `/usr`) and, while the status shows `calculating…`, double-click a child Folder and press Back within five seconds. Then open `/usr` again, go to another Folder, wait at least ten seconds and press Back.
+    Pass: after the quick return the scan continues and finishes (it does not start over; it ends sooner than a fresh scan). After the long absence the summary shows `calculating…` again (the cancelled scan restarts) and then the total; `—` shows only for a cancelled scan that has not restarted yet. The window never freezes.
+
+41. **Metadata Field values (stories 7, 28–36, 40, 71).** In `test-data/`, use the column chooser (step 22) to also show Created, Owner, Permissions, Lens and Focal Length. Sort by ISO twice (ascending, descending). Then Ctrl-click two CR2s.
+    Pass: Exposure Time reads as a fraction (for example `1/250`), Aperture as `f/5.6`, Focal Length as `50 mm`, Resolution as the full sensor size (for example `5184 × 3456`, not the preview size), Date Taken differs from Modified. Created is blank on a filesystem without birth times, never the change time. Permissions read like `-rw-r--r--`. Folders and non-Photo Files (add a text File if the Folder has none) have blank Photo fields; Folders stay first, and Files without an ISO sort after the Photos in both directions. With two rows selected, each row still shows its own values; only the preview panel says "multiple selected".
+
+42. **Preview formats, broken files and cache (stories 62–64, 72, 79).** Put a PNG, a WebP, a GIF and RAW files from other brands (NEF, ARW, DNG, RAF, RW2, ORF, PEF, CR3, if you have any) in a Folder, plus a text File renamed to `broken.jpg`. Select each, then select `broken.jpg`, then go back to an earlier Photo.
+    Pass: every image shows a preview, and the RAW files show their embedded JPEG (Develop RAW works on each RAW). `broken.jpg` shows "No preview available", blank Photo fields, and a short non-modal message; the list keeps working. Going back to an earlier Photo shows it at once (core's in-memory cache).
+
+43. **Preferences location and adapters (stories 74–76).** After step 23, look at `~/.config/photo-explorer/` (or `$XDG_CONFIG_HOME/photo-explorer/`). Then run `grep -n 'os\.' *.go | grep -v _test | grep -v smoke` in `prototypes/gotk4`.
+    Pass: the preferences file is there and shared with the Fyne app; `gtk4-window.json` sits next to it. The grep shows only `main.go` (home Folder) and `winstate.go` (window state and the app icon cache): every Entry operation goes through the GIO `FileSystem` adapter (`giofs.go`). Known difference: `winstate.go` uses `os` directly (ticket 30).
+
+44. **Packaging (story 80, missing).** There is nothing to run: the prototype has no tar.gz, desktop entry or installed icon (`scripts/package.sh` packages the Fyne app only).
+    Pass: you accept that packaging, the desktop file (which also gives Wayland its icon, step 37) and the GTK runtime dependency are follow-up work if GTK4 replaces Fyne.
+
+45. **Your decision.** After the steps above, decide whether the GTK4 UI replaces the Fyne UI, and whether to default to `GSK_RENDERER=cairo` (step 16).
+
+When you are done, record which steps passed in ticket 30's Comments, tick the boxes, and choose between the two outcomes in ticket 17's recommendation.
