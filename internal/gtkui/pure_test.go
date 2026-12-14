@@ -167,3 +167,16 @@ func TestToggleFieldAndEditorOrder(t *testing.T) {
 		t.Fatalf("editor order %v", order)
 	}
 }
+
+func TestRendererEnv(t *testing.T) {
+	unset := func(string) (string, bool) { return "", false }
+	if v, set := rendererEnv(unset); !set || v != "cairo" {
+		t.Errorf("unset GSK_RENDERER: got %q, %v; want cairo, true", v, set)
+	}
+	for _, user := range []string{"ngl", "vulkan", "cairo", ""} {
+		lookup := func(k string) (string, bool) { return user, k == "GSK_RENDERER" }
+		if v, set := rendererEnv(lookup); set {
+			t.Errorf("user GSK_RENDERER=%q overridden with %q", user, v)
+		}
+	}
+}

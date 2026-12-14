@@ -130,9 +130,24 @@ type Options struct {
 	Smoke bool
 }
 
+// rendererEnv decides the GSK_RENDERER value to set before GTK starts. It
+// returns set=false when the user already chose a renderer, which then wins.
+// The default is cairo because GTK 4.18's GPU renderer, at a fractional scale
+// (for example 115 % on KDE Plasma Wayland), clips the top stroke of letters
+// such as T, F, E and B; the cairo renderer draws them crisply.
+func rendererEnv(lookup func(string) (string, bool)) (value string, set bool) {
+	if _, ok := lookup("GSK_RENDERER"); ok {
+		return "", false
+	}
+	return "cairo", true
+}
+
 // Run shows the window and blocks until it closes. It returns the process
 // exit code.
 func Run(opts Options) int {
+	if v, set := rendererEnv(os.LookupEnv); set {
+		os.Setenv("GSK_RENDERER", v)
+	}
 	start := opts.Start
 	a := &app{
 		ctx: context.Background(), byPath: map[string]core.Entry{},
