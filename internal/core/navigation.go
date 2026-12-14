@@ -110,16 +110,18 @@ func (e *Explorer) Breadcrumbs() []Breadcrumb {
 }
 
 // ChildFolders returns the direct child Folders of a Folder for the left
-// folder tree, in case-insensitive Name order. Files are omitted.
+// folder tree, in case-insensitive Name order. Files are omitted. It lists
+// through the FileSystem port only: it reads no Photo metadata and leaves the
+// status and the current Folder's classification untouched.
 func (e *Explorer) ChildFolders(ctx context.Context, folder string) ([]ChildFolder, error) {
-	entries, err := e.ListFolder(ctx, folder)
+	infos, err := e.files.List(ctx, folder)
 	if err != nil {
 		return nil, err
 	}
-	folders := make([]ChildFolder, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Kind == FolderKind {
-			folders = append(folders, ChildFolder{Name: entry.Name, Path: entry.Path})
+	folders := make([]ChildFolder, 0, len(infos))
+	for _, info := range infos {
+		if info.IsFolder {
+			folders = append(folders, ChildFolder{Name: info.Name, Path: info.Path})
 		}
 	}
 	sort.Slice(folders, func(i, j int) bool {

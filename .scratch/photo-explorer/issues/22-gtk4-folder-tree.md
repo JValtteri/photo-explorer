@@ -17,4 +17,4 @@
 ## Comments
 
 - Agent: implemented in `prototypes/gotk4/tree.go` (lazy, async `ChildFolders` with in-place model updates; the detail list and tree share one `dropTarget(dropZone)` in `dnd.go`). `-smoke` verifies the first three boxes plus drop hit-testing and the toggle; F9 and real drops on tree rows remain for MANUAL-CHECKS steps 18–20.
-- Follow-ups: core has no tree visibility/width preference (only preview panel state), so neither is persisted; GVfs mounts are not tree roots (each mount needs its own adapter/Explorer, not cheap); `core.ChildFolders` goes through `ListFolder`, which reads Photo metadata and overwrites the current Folder's Photo-Folder state and status, so it needs a lighter core call before the prototype wires the metadata adapter.
+- Follow-ups: core has no tree visibility/width preference (only preview panel state), so neither is persisted; GVfs mounts are not tree roots (each mount needs its own adapter/Explorer, not cheap).

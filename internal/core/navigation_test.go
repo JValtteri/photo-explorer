@@ -79,6 +79,59 @@ func TestExplorerChildFoldersListsOnlyFoldersAndCanBeSelected(t *testing.T) {
 	}
 }
 
+func TestExplorerChildFoldersHasNoMetadataStatusOrProfileSideEffects(t *testing.T) {
+	files := &testFS{listings: map[string][]core.FileInfo{
+		"/photos": {
+			{Name: "holiday.jpg", Path: "/photos/holiday.jpg"},
+			{Name: "album", Path: "/photos/album", IsFolder: true},
+		},
+		"/other": {
+			{Name: "broken.jpg", Path: "/other/broken.jpg"},
+			{Name: "Zeta", Path: "/other/Zeta", IsFolder: true},
+			{Name: "alpha", Path: "/other/alpha", IsFolder: true},
+		},
+	}}
+	reader := &fakeMetadataReader{out: core.Metadata{Camera: "Canon EOS R6"}}
+	explorer := mustExplorer(t, files, core.WithMetadataReader(reader))
+	ctx := context.Background()
+	if _, err := explorer.Open(ctx, "/photos"); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if got := explorer.CurrentProfile(); got != core.PhotoFolderProfile {
+		t.Fatalf("CurrentProfile after Open = %v, want Photo Folder", got)
+	}
+	status := explorer.Status()
+
+	// Any metadata read from here on would fail and change the status.
+	reader.calls = nil
+	reader.out = core.Metadata{}
+	reader.err = errors.New("unreadable")
+
+	nodes, err := explorer.ChildFolders(ctx, "/other")
+	if err != nil {
+		t.Fatalf("ChildFolders: %v", err)
+	}
+	want := []core.ChildFolder{
+		{Name: "alpha", Path: "/other/alpha"},
+		{Name: "Zeta", Path: "/other/Zeta"},
+	}
+	if !reflect.DeepEqual(nodes, want) {
+		t.Fatalf("ChildFolders:\n got: %#v\nwant: %#v", nodes, want)
+	}
+	if len(reader.calls) != 0 {
+		t.Errorf("metadata reads during ChildFolders: %v", reader.calls)
+	}
+	if got := explorer.Status(); got != status {
+		t.Errorf("Status = %q, want unchanged %q", got, status)
+	}
+	if got := explorer.CurrentProfile(); got != core.PhotoFolderProfile {
+		t.Errorf("CurrentProfile = %v, want Photo Folder unchanged", got)
+	}
+	if !explorer.IsPhotoFolder() {
+		t.Errorf("IsPhotoFolder = false, want true unchanged")
+	}
+}
+
 func TestExplorerNavigateBackForwardAndUpUpdateEntriesAndHistory(t *testing.T) {
 	files := &testFS{listings: map[string][]core.FileInfo{
 		"/":                   {{Name: "photos", Path: "/photos", IsFolder: true}},
