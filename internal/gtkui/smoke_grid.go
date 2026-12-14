@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,21 +50,63 @@ func (a *app) smokeGrid(fail func(string, ...any), done func()) {
 		} else {
 			log.Printf("smoke: grid shows %d tiles, selection kept", bound)
 		}
-		a.smokeGridKeys(fail)
-		a.onKey(gdk.KEY_1, gdk.ControlMask)
-		switch {
-		case a.gridShown() || !a.listToggle.Active():
-			fail("grid: Ctrl+1 did not show the list")
-		case a.grid.Model() != nil:
-			fail("grid: hidden grid kept the model")
-		case a.sel.Selection().Size() != 1:
-			fail("list: selection from the grid not kept (%d selected)", a.sel.Selection().Size())
-		case !a.listHasFocus():
-			fail("list: keyboard focus did not follow back to the list")
-		default:
-			log.Print("smoke: grid and list switch both ways")
+		a.smokeGridThumbs(fail, func() {
+			a.smokeGridKeys(fail)
+			a.onKey(gdk.KEY_1, gdk.ControlMask)
+			switch {
+			case a.gridShown() || !a.listToggle.Active():
+				fail("grid: Ctrl+1 did not show the list")
+			case a.grid.Model() != nil:
+				fail("grid: hidden grid kept the model")
+			case a.thumbs.queue.waiting() != 0:
+				fail("grid: %d thumbnail loads still queued after switching to the list", a.thumbs.queue.waiting())
+			case a.sel.Selection().Size() != 1:
+				fail("list: selection from the grid not kept (%d selected)", a.sel.Selection().Size())
+			case !a.listHasFocus():
+				fail("list: keyboard focus did not follow back to the list")
+			default:
+				log.Print("smoke: grid and list switch both ways")
+			}
+			a.sel.UnselectAll()
+			done()
+		})
+		return false
+	})
+}
+
+// smokeGridThumbs waits for a bound Photo tile to show its thumbnail
+// (ticket 50), and checks that non-Photo tiles keep their icon.
+func (a *app) smokeGridThumbs(fail func(string, ...any), done func()) {
+	if !slices.ContainsFunc(a.entries, hasThumb) {
+		log.Print("smoke: grid thumbnails skipped (no Photos in the start Folder)")
+		done()
+		return
+	}
+	start := time.Now()
+	glib.TimeoutAdd(50, func() bool {
+		var photo, shown string
+		for _, t := range a.tiles {
+			e, ok := a.byPath[t.path]
+			if !ok {
+				continue
+			}
+			switch {
+			case hasThumb(e) && t.thumb:
+				shown = e.Name
+			case hasThumb(e):
+				photo = e.Name
+			case t.thumb:
+				fail("grid: %s is not a Photo but shows a thumbnail", e.Name)
+			}
 		}
-		a.sel.UnselectAll()
+		if shown == "" && time.Since(start) < 10*time.Second {
+			return true
+		}
+		if shown == "" {
+			fail("grid: no thumbnail loaded (bound Photo %q, %d delivered)", photo, a.thumbs.loaded)
+		} else {
+			log.Printf("smoke: grid shows a thumbnail for %s (%d loaded, %d cached)", shown, a.thumbs.loaded, a.thumbs.cache.len())
+		}
 		done()
 		return false
 	})

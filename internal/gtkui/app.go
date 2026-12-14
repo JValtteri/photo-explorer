@@ -4,7 +4,7 @@
 //
 // Files: shell.go (window, toolbar, breadcrumbs, shortcuts), tree.go (the
 // folder tree), detail.go (the ColumnView, icons, activation), grid.go
-// (the grid view and the view toggle),
+// (the grid view and the view toggle), thumbs.go (grid thumbnails),
 // columns.go (profile columns, header sorting, column chooser, widths),
 // preview.go (the preview panel), prefs.go (the preferences window),
 // dnd.go (drag and drop), focus.go (Tab between panes, type-ahead),
@@ -77,6 +77,7 @@ type app struct {
 	gridScroll             *gtk.ScrolledWindow
 	tiles                  map[uintptr]*tile // by list item
 	listToggle, gridToggle *gtk.ToggleButton
+	thumbs                 thumbnails // grid thumbnails (thumbs.go)
 
 	// Columns (columns.go).
 	config         core.Configuration
@@ -187,6 +188,7 @@ func Run(opts Options) int {
 			start = a.savedStartFolder()
 		}
 		a.newPreviewPanel()
+		a.newThumbnails()
 		a.build()
 		a.openLocation(start)
 	})
@@ -279,6 +281,7 @@ func (a *app) openLocation(arg string) {
 		a.watchStatus()
 		a.resetTree()
 		a.pv.previewer.set(fs)
+		a.setThumbFS(fs)
 		a.clearPreview()
 	}
 	explorer, ctx := a.explorer, a.exCtx

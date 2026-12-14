@@ -269,6 +269,9 @@ func (a *app) showRows(entries []core.Entry) {
 	samePlace := folder == a.shownFolder
 	inPlace := samePlace && slices.EqualFunc(paths, a.entries, func(p string, e core.Entry) bool { return p == e.Path })
 	a.entries, a.byPath, a.shownFolder = sorted, byPath, folder
+	if !samePlace {
+		a.thumbs.queue.cancelAll() // the old Folder's tiles are going
+	}
 	if inPlace {
 		for _, c := range a.cells {
 			if c.path != "" {

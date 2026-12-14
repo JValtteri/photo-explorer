@@ -8,15 +8,13 @@ import (
 // The grid view (ticket 44) is a GtkGridView on the detail list's model and
 // selection, so the two views always agree on order and selection. Only one
 // is shown at a time; a stack swaps them and the choice holds for the
-// session. Tiles show the Entry's icon and Name.
+// session. Tiles show the Entry's icon and Name; a Photo's tile shows its
+// thumbnail once loaded (thumbs.go).
 
 const (
 	viewList = "list"
 	viewGrid = "grid"
 )
-
-// gridIconSize is the tile icon size in pixels.
-const gridIconSize = 64
 
 // tile is one bound grid item.
 type tile struct {
@@ -24,6 +22,7 @@ type tile struct {
 	icon  *gtk.Image
 	label *gtk.Label
 	path  string
+	thumb bool // icon shows a thumbnail
 }
 
 // buildViews stacks the detail list (its scrolled window) and the grid.
@@ -94,6 +93,7 @@ func (a *app) setGridView(grid bool) {
 	} else {
 		a.views.SetVisibleChildName(viewList)
 		a.grid.SetModel(nil)
+		a.thumbs.queue.cancelAll()
 	}
 	a.gridToggle.SetActive(grid)
 	a.listToggle.SetActive(!grid)
@@ -142,7 +142,7 @@ func (a *app) tileFactory() *gtk.SignalListItemFactory {
 	f.ConnectSetup(func(obj *coreglib.Object) {
 		li := obj.Cast().(listCell)
 		t := &tile{root: gtk.NewBox(gtk.OrientationVertical, 4), icon: gtk.NewImage(), label: gtk.NewLabel("")}
-		t.icon.SetPixelSize(gridIconSize)
+		t.icon.SetPixelSize(gridThumbSize)
 		t.label.SetWrap(true)
 		t.label.SetWrapMode(2) // PANGO_WRAP_WORD_CHAR
 		t.label.SetLines(2)
@@ -164,6 +164,7 @@ func (a *app) tileFactory() *gtk.SignalListItemFactory {
 	})
 	f.ConnectUnbind(func(obj *coreglib.Object) {
 		if t, ok := a.tiles[obj.Native()]; ok {
+			a.thumbs.queue.drop(t.path)
 			t.path = ""
 		}
 	})
@@ -171,7 +172,8 @@ func (a *app) tileFactory() *gtk.SignalListItemFactory {
 	return f
 }
 
-// bindTile shows the tile's Entry.
+// bindTile shows the tile's Entry: a Photo's thumbnail when it is loaded,
+// otherwise the Entry's icon.
 func (a *app) bindTile(t *tile) {
 	e, ok := a.byPath[t.path]
 	if !ok {
@@ -179,5 +181,11 @@ func (a *app) bindTile(t *tile) {
 	}
 	t.label.SetText(e.Name)
 	t.root.SetTooltipText(e.Name)
-	t.icon.SetFromGIcon(a.entryIcon(e))
+	if tex := a.thumbFor(e); tex != nil {
+		t.icon.SetFromPaintable(tex)
+		t.thumb = true
+	} else {
+		t.icon.SetFromGIcon(a.entryIcon(e))
+		t.thumb = false
+	}
 }
