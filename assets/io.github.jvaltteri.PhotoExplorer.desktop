@@ -6,3 +6,4 @@ Exec=photo-explorer
 Icon=photo-explorer
 Terminal=false
 Categories=Utility;FileManager;
+StartupWMClass=io.github.jvaltteri.PhotoExplorer

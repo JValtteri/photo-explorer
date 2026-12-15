@@ -170,7 +170,7 @@ func Run(opts Options) int {
 	}
 	a.home, _ = os.UserHomeDir()
 	glib.SetApplicationName("Photo Explorer")
-	a.gapp = gtk.NewApplication("io.github.jvaltteri.PhotoExplorerGtkProto", gio.ApplicationNonUnique)
+	a.gapp = gtk.NewApplication("io.github.jvaltteri.PhotoExplorer", gio.ApplicationNonUnique)
 	a.gapp.ConnectActivate(func() {
 		if a.smoke {
 			// Keep the user's preferences out of the smoke run. Set here,

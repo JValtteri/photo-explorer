@@ -80,9 +80,13 @@ Release packages link it statically; see Packaging.
 ```
 
 Packaging builds `./cmd/photo-explorer` (the GTK4 UI). The archive contains the
-binary, `photo-explorer.desktop`, `icon.png`, `THIRD-PARTY-NOTICES.md` and a
-`licenses/` folder. GTK4 packaging (runtime dependency, desktop entry, CI
-packages) is reworked in ticket 35.
+binary, `io.github.jvaltteri.PhotoExplorer.desktop`, `icon.png`,
+`THIRD-PARTY-NOTICES.md` and a `licenses/` folder. The desktop entry is named
+after the GTK application ID (`io.github.jvaltteri.PhotoExplorer`) and carries
+the matching `StartupWMClass`, so Wayland compositors can show the app icon.
+The build needs the GTK 4 dev packages (`libgtk-4-dev`) and the
+gobject-introspection shim in `build/pkgconfig/` on `PKG_CONFIG_PATH`, which
+`scripts/package.sh` sets itself.
 
 LibRaw changes its soname between releases (`libraw.so.23` for 0.21, and so
 on), and libjpeg's soname differs between distributions, so packaging links

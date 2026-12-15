@@ -32,10 +32,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libraw-dev liblcms2-dev libjpeg-dev libgl1-mesa-dev libegl1-mesa-dev \
-            xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+            pkg-config libraw-dev liblcms2-dev libjpeg-dev libgtk-4-dev
 
       - name: Verify
+        env:
+          # The gobject-introspection shim gotk4 v0.3.1 needs; scripts/package.sh
+          # adds it for the build itself.
+          PKG_CONFIG_PATH: ${{ github.workspace }}/build/pkgconfig
         run: |
           go test ./...
           go vet ./...

@@ -62,6 +62,9 @@ EOF
 }
 
 cd "$root"
+# gotk4 v0.3.1's cgo asks pkg-config for gobject-introspection-1.0; the
+# in-repo shim (build/pkgconfig) provides it without libgirepository1.0-dev.
+export PKG_CONFIG_PATH="$root/build/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 rm -rf "$stage" "$archive"
 mkdir -p "$stage/licenses"
 
@@ -98,7 +101,7 @@ if [[ "$libraw_link" == static ]]; then
   fi
 fi
 
-cp README.md assets/photo-explorer.desktop assets/icon.png "$stage/"
+cp README.md "assets/io.github.jvaltteri.PhotoExplorer.desktop" assets/icon.png "$stage/"
 cp assets/licenses/* "$stage/licenses/"
 {
   cat assets/THIRD-PARTY-NOTICES.md
