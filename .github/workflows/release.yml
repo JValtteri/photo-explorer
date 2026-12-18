@@ -94,14 +94,13 @@ jobs:
           pkg="$check/photo-explorer-${TAG}"
 
           # LibRaw, lcms2 and libjpeg change sonames between distributions, so
-          # the release binary must carry them statically.
+          # the release binary must carry them statically. Only the binary's own
+          # NEEDED entries are checked: ldd also lists transitive dependencies,
+          # and the distro's GTK4 stack links libjpeg itself on every platform,
+          # which is outside what this package controls.
           readelf -d "$pkg/photo-explorer" | grep NEEDED
           if readelf -d "$pkg/photo-explorer" | grep NEEDED | grep -Eq 'libraw|liblcms2|libjpeg'; then
             echo "release binary links a shared LibRaw, lcms2 or libjpeg" >&2
-            exit 1
-          fi
-          if ldd "$pkg/photo-explorer" | grep -Eq 'libraw|liblcms2|libjpeg'; then
-            echo "ldd resolves a system LibRaw, lcms2 or libjpeg" >&2
             exit 1
           fi
 
