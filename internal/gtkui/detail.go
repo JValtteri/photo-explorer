@@ -1,7 +1,9 @@
 package gtkui
 
 import (
+	"context"
 	"slices"
+	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -127,7 +129,7 @@ func (a *app) cellFactory(field core.MetadataField) *gtk.SignalListItemFactory {
 		}
 		a.cells[obj.Native()] = c
 		a.roots[widgetID(c.root)] = c
-		gtk.BaseWidget(c.root).AddController(a.dragSource(c))
+		gtk.BaseWidget(c.root).AddController(a.dragSource(func() string { return c.path }))
 		li.SetChild(c.root)
 	})
 	f.ConnectBind(func(obj *coreglib.Object) {
@@ -228,15 +230,45 @@ func (a *app) applyMetadata(changed []string) {
 }
 
 // whenMetadataSettled runs fn on the main loop once the current listing's
-// background metadata has been read and its updates applied.
+// background metadata has been read and its updates applied. That covers the
+// photo-metadata stream and the child Folder size scans: the latter publish
+// through their own listener, so WaitForMetadata alone does not wait for
+// them and a check comparing rows with core races them.
 func (a *app) whenMetadataSettled(fn func()) {
 	explorer, ctx := a.explorer, a.exCtx
 	go func() {
 		_ = explorer.WaitForMetadata(ctx)
+		waitChildSizes(explorer, ctx)
 		// Updates were queued on the main loop before the wait ended, so
 		// this idle callback runs after them.
 		glib.IdleAdd(fn)
 	}()
+}
+
+// waitChildSizes blocks until no Entry of the current listing is a child
+// Folder still being measured, or ctx is done or the deadline passes. It
+// waits on the same state the core tests wait on (childsizes_test.go): the
+// Size column streams child Folder sizes in the background (tickets 46,
+// 49), outside the photo-metadata stream WaitForMetadata covers.
+func waitChildSizes(explorer *core.Explorer, ctx context.Context) {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		calculating := false
+		for _, entry := range explorer.Entries() {
+			if entry.Metadata.FolderSize == core.FolderSizeCalculating {
+				calculating = true
+				break
+			}
+		}
+		if !calculating || time.Now().After(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 // samePathSet reports whether two listings hold the same Entries, in any

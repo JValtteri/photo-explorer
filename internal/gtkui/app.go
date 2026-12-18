@@ -18,6 +18,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -186,7 +187,14 @@ func Run(opts Options) int {
 		}
 		a.config = config.NewXDG()
 		if start == "" {
-			start = a.savedStartFolder()
+			if a.smoke {
+				// A smoke run never writes to its start Folder; the
+				// checkout is a small, static fixture, unlike home.
+				start = projectFolder()
+			}
+			if start == "" {
+				start = a.savedStartFolder()
+			}
 		}
 		a.newPreviewPanel()
 		a.newThumbnails()
@@ -210,6 +218,31 @@ func (a *app) savedStartFolder() string {
 		return prefs.StartFolder
 	}
 	return a.home
+}
+
+// projectFolder returns the checkout's root, the Folder with go.mod, when the
+// binary or the working directory sits inside one, so a smoke run lists a
+// small, static fixture instead of the live home Folder. It is "" when there
+// is no checkout to find, as with an installed binary run from anywhere.
+func projectFolder() string {
+	var dirs []string
+	if exe, err := os.Executable(); err == nil {
+		dirs = append(dirs, filepath.Dir(exe))
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		dirs = append(dirs, cwd)
+	}
+	for _, dir := range dirs {
+		for d := dir; ; d = filepath.Dir(d) {
+			if _, err := os.Stat(filepath.Join(d, "go.mod")); err == nil {
+				return d
+			}
+			if parent := filepath.Dir(d); parent == d {
+				break
+			}
+		}
+	}
+	return ""
 }
 
 // run executes a blocking core call off the main loop and shows the result.

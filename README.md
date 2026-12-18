@@ -56,8 +56,9 @@ go build -o photo-explorer ./cmd/photo-explorer
 ./photo-explorer -folder /path/to/folder
 ```
 
-`-smoke` runs automated checks against the live window and exits; see
-`docs/MANUAL-CHECKS.md`.
+`-smoke` runs automated checks against the live window and exits; with no
+start Folder it opens the project checkout (a small, static fixture) when run
+from inside one, else the home Folder. See `docs/MANUAL-CHECKS.md`.
 
 Go 1.26 and cgo are required for RAW development. On Debian/Ubuntu install
 `libraw-dev` and `pkg-config` so the in-repo binding (`internal/adapters/libraw`)
