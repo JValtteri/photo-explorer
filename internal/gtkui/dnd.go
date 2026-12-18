@@ -12,13 +12,14 @@ import (
 	"github.com/jvaltteri/photo-explorer/internal/core"
 )
 
-// dragSource drags the selection, or just the cell's Entry when it is not
-// selected, as a file list.
-func (a *app) dragSource(c *cell) *gtk.DragSource {
+// dragSource drags the selection, or just the Entry whose path fn reports
+// when it is not selected, as a file list. A list cell and a grid tile both
+// drag through it.
+func (a *app) dragSource(path func() string) *gtk.DragSource {
 	src := gtk.NewDragSource()
 	src.SetActions(gdk.ActionCopy | gdk.ActionMove)
 	src.ConnectPrepare(func(_, _ float64) *gdk.ContentProvider {
-		paths := a.dragPaths(c.path)
+		paths := a.dragPaths(path())
 		if len(paths) == 0 {
 			return nil
 		}
@@ -118,7 +119,27 @@ func (a *app) folderRowAt(x, y float64) string {
 	return ""
 }
 
-// setDropRow highlights the cells of the Folder row under the pointer.
+// folderGridAt returns the Folder whose tile is under (x, y) in the grid's
+// scrolled window's coordinates, or "" if the point is not on a Folder tile.
+// A tile's root box is an ancestor of the widgets the pick walk returns.
+func (a *app) folderGridAt(x, y float64) string {
+	for picked := a.gridScroll.Pick(x, y, gtk.PickDefault); picked != nil; {
+		w := gtk.BaseWidget(picked)
+		if w == nil || widgetID(w) == widgetID(a.gridScroll) {
+			return ""
+		}
+		if t, ok := a.tileRoots[widgetID(w)]; ok {
+			if e, ok := a.byPath[t.path]; ok && e.Kind == core.FolderKind {
+				return e.Path
+			}
+			return ""
+		}
+		picked = w.Parent()
+	}
+	return ""
+}
+
+// setDropRow highlights the cells and tiles of the Folder under a drag.
 func (a *app) setDropRow(path string) {
 	if path == a.dropRow {
 		return
@@ -129,6 +150,14 @@ func (a *app) setDropRow(path string) {
 			gtk.BaseWidget(c.root).RemoveCSSClass("drop-row")
 		case path:
 			gtk.BaseWidget(c.root).AddCSSClass("drop-row")
+		}
+	}
+	for _, t := range a.tiles {
+		switch t.path {
+		case a.dropRow:
+			gtk.BaseWidget(t.root).RemoveCSSClass("drop-row")
+		case path:
+			gtk.BaseWidget(t.root).AddCSSClass("drop-row")
 		}
 	}
 	a.dropRow = path

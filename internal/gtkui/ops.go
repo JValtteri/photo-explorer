@@ -117,8 +117,9 @@ func menuItem(label, action, accel string) *gio.MenuItem {
 
 // buildContextMenu creates the right-click menu on the list. Right-click
 // on a row selects it unless it is already selected (Dolphin, Nautilus);
-// right-click on empty space clears the selection. The column header keeps
-// its column chooser (columns.go).
+// right-click on empty space clears the selection. The grid's right-click
+// opens the same menu (grid.go). The column header keeps its column chooser
+// (columns.go).
 func (a *app) buildContextMenu() {
 	sections := [][]*gio.MenuItem{
 		{menuItem("Open", "open", "Return")},
@@ -156,7 +157,7 @@ func (a *app) buildContextMenu() {
 	a.view.AddController(click)
 }
 
-// openContextMenu opens the menu at x, y in the ColumnView's coordinates.
+// openContextMenu opens the menu at x, y in the shown view's coordinates.
 func (a *app) openContextMenu(x, y float64) {
 	if p := a.entryAt(x, y); p != "" {
 		if pos, ok := a.position(p); ok && !a.sel.IsSelected(pos) {
@@ -165,17 +166,27 @@ func (a *app) openContextMenu(x, y float64) {
 	} else {
 		a.sel.UnselectAll()
 	}
-	a.view.GrabFocus()
+	a.focusList()
 	a.updateActions()
+	// The menu is parented to the shown view, so it maps over it. gtk's
+	// set_parent asserts on an already-parented widget, so only re-parent
+	// when the shown view changed (Unparent first, as in columns.go).
+	if parent := a.ops.menu.Parent(); parent == nil || widgetID(parent) != widgetID(a.listView()) {
+		a.ops.menu.Unparent()
+		a.ops.menu.SetParent(a.listView())
+	}
 	rect := gdk.NewRectangle(int(x), int(y), 1, 1)
 	a.ops.menu.SetPointingTo(&rect)
 	a.ops.menuAt = &rect
 	a.ops.menu.Popup()
 }
 
-// entryAt returns the Entry under x, y in the ColumnView, or "". The cell
+// entryAt returns the Entry under x, y in the shown view, or "". The cell
 // padding belongs to the row too.
 func (a *app) entryAt(x, y float64) string {
+	if a.gridShown() {
+		return a.gridEntryAt(x, y)
+	}
 	for picked := a.view.Pick(x, y, gtk.PickDefault); picked != nil; {
 		w := gtk.BaseWidget(picked)
 		if w == nil || widgetID(w) == widgetID(a.view) {
@@ -200,6 +211,23 @@ func (a *app) entryAt(x, y float64) string {
 				}
 			}
 			return ""
+		}
+		picked = w.Parent()
+	}
+	return ""
+}
+
+// gridEntryAt returns the Entry of the tile under x, y in the grid's
+// coordinates, or "". A tile's root box is an ancestor of the widgets the
+// pick walk returns, and a.tileRoots is keyed by it.
+func (a *app) gridEntryAt(x, y float64) string {
+	for picked := a.grid.Pick(x, y, gtk.PickDefault); picked != nil; {
+		w := gtk.BaseWidget(picked)
+		if w == nil || widgetID(w) == widgetID(a.grid) {
+			return ""
+		}
+		if t, ok := a.tileRoots[widgetID(w)]; ok {
+			return t.path
 		}
 		picked = w.Parent()
 	}

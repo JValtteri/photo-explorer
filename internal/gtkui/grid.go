@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -28,15 +29,27 @@ type tile struct {
 // buildViews stacks the detail list (its scrolled window) and the grid.
 func (a *app) buildViews(list gtk.Widgetter) gtk.Widgetter {
 	a.tiles = map[uintptr]*tile{}
+	a.tileRoots = map[uintptr]*tile{}
 	a.grid = gtk.NewGridView(nil, &a.tileFactory().ListItemFactory)
 	a.grid.SetMaxColumns(64)
 	a.grid.SetEnableRubberband(true)
 	a.grid.ConnectActivate(a.activate)
 	a.grid.AddController(a.listKeys())
+	// Right-click opens the same context menu as the list's (ops.go); the
+	// grid has no header to skip.
+	click := gtk.NewGestureClick()
+	click.SetButton(gdk.BUTTON_SECONDARY)
+	click.ConnectPressed(func(_ int, x, y float64) {
+		click.SetState(gtk.EventSequenceClaimed)
+		a.openContextMenu(x, y)
+	})
+	a.grid.AddController(click)
 	a.gridScroll = gtk.NewScrolledWindow()
 	a.gridScroll.SetVExpand(true)
 	a.gridScroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	a.gridScroll.SetChild(a.grid)
+	// One drop target for the whole grid, as for the list (dnd.go).
+	a.gridScroll.AddController(a.dropTarget(dropZone{rowAt: a.folderGridAt, highlight: a.setDropRow, fallback: true}))
 
 	a.views = gtk.NewStack()
 	a.views.SetVExpand(true)
@@ -154,6 +167,8 @@ func (a *app) tileFactory() *gtk.SignalListItemFactory {
 		t.root.Append(t.label)
 		t.root.AddCSSClass("tile")
 		a.tiles[obj.Native()] = t
+		a.tileRoots[widgetID(t.root)] = t
+		t.root.AddController(a.dragSource(func() string { return t.path }))
 		li.SetChild(t.root)
 	})
 	f.ConnectBind(func(obj *coreglib.Object) {
@@ -168,7 +183,12 @@ func (a *app) tileFactory() *gtk.SignalListItemFactory {
 			t.path = ""
 		}
 	})
-	f.ConnectTeardown(func(obj *coreglib.Object) { delete(a.tiles, obj.Native()) })
+	f.ConnectTeardown(func(obj *coreglib.Object) {
+		if t, ok := a.tiles[obj.Native()]; ok {
+			delete(a.tileRoots, widgetID(t.root))
+		}
+		delete(a.tiles, obj.Native())
+	})
 	return f
 }
 
@@ -187,5 +207,10 @@ func (a *app) bindTile(t *tile) {
 	} else {
 		t.icon.SetFromGIcon(a.entryIcon(e))
 		t.thumb = false
+	}
+	if t.path != "" && t.path == a.dropRow {
+		t.root.AddCSSClass("drop-row")
+	} else {
+		t.root.RemoveCSSClass("drop-row")
 	}
 }

@@ -76,6 +76,7 @@ type app struct {
 	grid                   *gtk.GridView
 	gridScroll             *gtk.ScrolledWindow
 	tiles                  map[uintptr]*tile // by list item
+	tileRoots              map[uintptr]*tile // by tile root widget, for hit-testing
 	listToggle, gridToggle *gtk.ToggleButton
 	thumbs                 thumbnails // grid thumbnails (thumbs.go)
 
