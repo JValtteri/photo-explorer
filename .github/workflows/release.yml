@@ -15,12 +15,24 @@ concurrency:
 jobs:
   release:
     name: Publish pre-release
-    # Release binaries must not pick up symbol versions newer than the
-    # oldest supported distro. ubuntu-latest now points at Ubuntu 26.04
-    # (glibc 2.43), which Debian 13 (glibc 2.41) cannot load. Pin the
-    # baseline to Ubuntu 24.04 (glibc 2.39); see the floor check below.
-    runs-on: ubuntu-24.04
+    # The build container, not the runner host, sets the binary's glibc floor
+    # and supplies the static codec archives. Debian 13 has glibc 2.41 (the
+    # target) and a liblcms2.a; ubuntu-24.04 has the right glibc but no
+    # liblcms2.a, while ubuntu-latest (26.04) has the archive but glibc 2.43.
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git gh build-essential pkg-config \
+            libraw-dev liblcms2-dev libjpeg-dev libgtk-4-dev
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
@@ -31,12 +43,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libraw-dev liblcms2-dev libjpeg-dev libgtk-4-dev
 
       - name: Verify
         env:

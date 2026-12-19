@@ -105,9 +105,10 @@ The dynamic glibc link also sets a floor: a binary built against glibc 2.43
 cannot start on Debian 13 (glibc 2.41), even with all other dependencies
 static. Packaging therefore checks the binary's highest `GLIBC_*` symbol
 version and fails when it exceeds `PHOTO_EXPLORER_GLIBC_FLOOR` (default `2.41`).
-Build release packages on a distro with glibc at or below that floor; to
-support older distros too, build on an older baseline (for example Ubuntu
-24.04 with glibc 2.39) and lower the floor accordingly.
+Build release packages on a distro with glibc at or below that floor. Note that
+Ubuntu 24.04 has a suitable glibc but its `liblcms2-dev` has no `liblcms2.a`,
+so static packaging there fails; Debian 13 has both. To support older distros
+too, build on an older baseline with static codec archives and lower the floor.
 
 ### Licence obligations
 
@@ -130,11 +131,10 @@ packaging appends the linked LibRaw version and distribution package versions.
 
 Every push to `main` runs `.github/workflows/release.yml`. It verifies the tree,
 computes the next `v0.X` tag from existing `v0.*` tags, builds the desktop
-package on a pinned Ubuntu 24.04 runner (glibc 2.39, so the binary stays
-loadable on Debian 13's glibc 2.41), checks with `readelf` that it needs no
-shared LibRaw, lcms2 or libjpeg and no `GLIBC_*` symbol newer than 2.41, checks
-that the licence files are present, and publishes it as a GitHub pre-release
-with the tar.gz attached.
+package inside a pinned Debian 13 container (glibc 2.41 and static codec
+archives), checks with `readelf` that it needs no shared LibRaw, lcms2 or
+libjpeg and no `GLIBC_*` symbol newer than 2.41, checks that the licence files
+are present, and publishes it as a GitHub pre-release with the tar.gz attached.
 Pushes to other branches do not publish releases; re-running the workflow for an
 already released commit is a no-op.
 
