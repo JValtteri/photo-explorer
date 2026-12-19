@@ -246,7 +246,8 @@ func TestGioFSListPermissionDenied(t *testing.T) {
 
 // TestGioFSFolderSizeSkipsLinksAndUnreadableFolders is ticket 40's case: a
 // home folder holding a link to / (Wine's z:) and a Folder it cannot read
-// must still get a total instead of "—".
+// must still get a total instead of "—". Root can read a mode-0 Folder, so
+// under root the secret is counted; the link assertion applies either way.
 func TestGioFSFolderSizeSkipsLinksAndUnreadableFolders(t *testing.T) {
 	dir := fixture(t)
 	if err := os.Symlink("/", filepath.Join(dir, "z:")); err != nil {
@@ -256,7 +257,8 @@ func TestGioFSFolderSizeSkipsLinksAndUnreadableFolders(t *testing.T) {
 	if err := os.Mkdir(locked, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(locked, "secret"), []byte("hidden"), 0o644); err != nil {
+	secret := []byte("hidden")
+	if err := os.WriteFile(filepath.Join(locked, "secret"), secret, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(locked, 0); err != nil {
@@ -278,7 +280,12 @@ func TestGioFSFolderSizeSkipsLinksAndUnreadableFolders(t *testing.T) {
 	}
 	status := explorer.StatusSummary()
 	// b.jpg (11) + A.txt (1) + sub/deep/c.txt (1); not / and not locked/.
-	if status.FolderSize != core.FolderSizeReady || status.Size != 13 {
-		t.Errorf("status = %#v, want ready with 13 bytes", status)
+	want := int64(13)
+	if os.Geteuid() == 0 {
+		// Root bypasses mode 0, so locked/ is readable and its secret counts.
+		want += int64(len(secret))
+	}
+	if status.FolderSize != core.FolderSizeReady || status.Size != want {
+		t.Errorf("status = %#v, want ready with %d bytes", status, want)
 	}
 }
