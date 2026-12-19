@@ -1,13 +1,20 @@
 # Photo Explorer
 
-A Linux desktop explorer shell built with Go and GTK4 (gotk4). It opens a start
-**Folder** and lists its **Folders** and **Files** as **Entries** in a detail
-view with all fifteen **Metadata Fields**; Photo values are filled where
-available and blank elsewhere. A breadcrumb bar, Back/Forward/Up buttons and a
-collapsible folder tree navigate between **Folders**; navigating away cancels
-listing and metadata work for the previous **Folder**. The preview panel shows
-a focused **Photo**'s camera-embedded JPEG and offers an explicit Develop RAW
-action backed by LibRaw.
+> Work in progress. First beta release coming soon!
+
+A Linux file explorer built specifically to address lack of photo metadata support on common file explorers available for Linux. **Photo Explorer** offers the ability to have photo metadata in the sortable columns in detail view. Explorer also has a preview pane that shows both a preview of the photo and its metadata.
+
+The explorer also shows the real size of the selected folder and all folders listed in a directory. I don't know why this isn't a thing on modern explorers already, since the calculation is reasonably fast on modern Linux.
+
+Built with Go and GTK4 (gotk4). 
+
+To see how to build the project locally (in case the binary in the upcoming release isn't compatible with your system) see [**commands**](#commands) section below.
+
+---
+
+**Content below is AI generated and not very human friendly -- pending human review and rewrite.**
+
+---
 
 ## Layout
 
