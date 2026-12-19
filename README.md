@@ -101,6 +101,14 @@ GTK4 libraries stay dynamic. `PHOTO_EXPLORER_LIBRAW=dynamic` skips the static
 link for local packaging without the static archives; such an archive is not
 portable.
 
+The dynamic glibc link also sets a floor: a binary built against glibc 2.43
+cannot start on Debian 13 (glibc 2.41), even with all other dependencies
+static. Packaging therefore checks the binary's highest `GLIBC_*` symbol
+version and fails when it exceeds `PHOTO_EXPLORER_GLIBC_FLOOR` (default `2.41`).
+Build release packages on a distro with glibc at or below that floor; to
+support older distros too, build on an older baseline (for example Ubuntu
+24.04 with glibc 2.39) and lower the floor accordingly.
+
 ### Licence obligations
 
 LibRaw is dual-licensed CDDL-1.0 or LGPL-2.1-or-later. Release packages use
@@ -122,8 +130,11 @@ packaging appends the linked LibRaw version and distribution package versions.
 
 Every push to `main` runs `.github/workflows/release.yml`. It verifies the tree,
 computes the next `v0.X` tag from existing `v0.*` tags, builds the desktop
-package, checks with `readelf`/`ldd` that it needs no shared LibRaw, lcms2 or
-libjpeg and that the licence files are present, and publishes it as a GitHub pre-release with the tar.gz attached.
+package on a pinned Ubuntu 24.04 runner (glibc 2.39, so the binary stays
+loadable on Debian 13's glibc 2.41), checks with `readelf` that it needs no
+shared LibRaw, lcms2 or libjpeg and no `GLIBC_*` symbol newer than 2.41, checks
+that the licence files are present, and publishes it as a GitHub pre-release
+with the tar.gz attached.
 Pushes to other branches do not publish releases; re-running the workflow for an
 already released commit is a no-op.
 

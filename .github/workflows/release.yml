@@ -15,7 +15,11 @@ concurrency:
 jobs:
   release:
     name: Publish pre-release
-    runs-on: ubuntu-latest
+    # Release binaries must not pick up symbol versions newer than the
+    # oldest supported distro. ubuntu-latest now points at Ubuntu 26.04
+    # (glibc 2.43), which Debian 13 (glibc 2.41) cannot load. Pin the
+    # baseline to Ubuntu 24.04 (glibc 2.39); see the floor check below.
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -103,6 +107,11 @@ jobs:
             echo "release binary links a shared LibRaw, lcms2 or libjpeg" >&2
             exit 1
           fi
+
+          # A newer glibc re-versions common symbols (for example libm's
+          # sqrtf), so a binary built on it cannot start on Debian 13 even
+          # though the shared libraries are otherwise portable.
+          ./scripts/check-glibc-floor.sh "$pkg/photo-explorer" 2.41
 
           for file in THIRD-PARTY-NOTICES.md licenses/LibRaw-LICENSE.CDDL \
             licenses/LibRaw-LICENSE.LGPL licenses/lcms2-copyright \

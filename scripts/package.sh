@@ -99,6 +99,10 @@ if [[ "$libraw_link" == static ]]; then
     echo "$needed" >&2
     exit 1
   fi
+  # Static packaging promises a portable binary; linking against a newer
+  # glibc than the target floor would make it fail to start on older distros.
+  "$root/scripts/check-glibc-floor.sh" "$stage/photo-explorer" \
+    "${PHOTO_EXPLORER_GLIBC_FLOOR:-2.41}"
 fi
 
 cp README.md "assets/io.github.jvaltteri.PhotoExplorer.desktop" assets/icon.png "$stage/"
