@@ -1,0 +1,11 @@
+# 59: Release Package fails: Go VCS stamping hits git "dubious ownership" in the container job
+
+**What to do:** Make the Package step of `.github/workflows/release.yml` succeed in the `debian:trixie` container job; it failed since the container was introduced (`5a26de2`) with `error obtaining VCS status: exit status 128 / Use -buildvcs=false to disable VCS stamping.` from `go build` in `scripts/package.sh`.
+
+**Status:** done
+
+## Comments
+
+- Diagnosis. Container steps run as root while the bind-mounted workspace is owned by the runner user (uid 1000), so git refuses to operate with `fatal: detected dubious ownership` and exits 128. Go's VCS stamping during `go build` of the main package surfaces that as `error obtaining VCS status: exit status 128`. `actions/checkout@v4` does set `safe.directory`, but only through its own process's temporary git config (`GIT_CONFIG_GLOBAL`), so later steps have no protection; `go test`/`go vet` in the Verify step pass because they never stamp VCS info. Reproduced the exact mechanism locally: git as root in `debian:trixie` over a host-owned repo exits 128, and `git config --system --add safe.directory "*"` flips it to 0. Matches the known open issues actions/checkout#766, actions/runner#2033 and golang/go#53532; run history corroborates (run #7, the last before `container:` was added, succeeded; every run since failed).
+- Fix. A workflow step after checkout runs `git config --global --add safe.directory "$GITHUB_WORKSPACE"`, fixing the root cause for the whole job rather than suppressing the symptom. `-buildvcs=false` was rejected: the app does not read build info today, but keeping git working preserves VCS stamping for any future version embedding and avoids papering over the same failure in any later git-dependent step.
+- Verification. `git status`/`git rev-parse` as root in `debian:trixie` over a uid-1000-owned repo: exit 128 before the setting, 0 after. A full `go build` of a test module in the same container reproduces the CI error before the fix and succeeds after it, stamping `vcs.revision`/`vcs.modified=false` into the binary. The fix takes effect in CI on the next push to `main`.

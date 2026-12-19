@@ -42,6 +42,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Trust the workspace for git
+        # Container steps run as root while the bind-mounted workspace is owned
+        # by the runner user, so git refuses to operate ("detected dubious
+        # ownership", exit 128) and Go's VCS stamping during go build fails.
+        # actions/checkout@v4 only sets safe.directory for its own process, so
+        # set it for the rest of the job as well.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
