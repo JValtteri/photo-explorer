@@ -35,29 +35,48 @@ static_archive() {
 # (internal/adapters/libraw) links them into the binary while glibc, libstdc++
 # and libgomp stay dynamic (stable sonames on all distros).
 write_static_libraw_pc() {
-  local dir="$1" lib known=" raw_r stdc++ jpeg lcms2 lcms2_fast_float lcms2_threaded m pthread gomp "
+  local dir="$1" lib archive
+  local -a archives=()
+  # Every -l in libraw_r.pc gets a static archive, so a new lcms2 component
+  # (Debian 13 splits out liblcms2_fast_float and liblcms2_threaded) cannot be
+  # silently dropped from the link. Fail on an unknown library instead.
+  local -A pkg_for=(
+    [raw_r]=libraw_r
+    [lcms2]=lcms2
+    [lcms2_fast_float]=lcms2
+    [lcms2_threaded]=lcms2
+    [jpeg]=libjpeg
+  )
   if ! pkg-config --exists libraw_r; then
     echo "pkg-config cannot find libraw_r; install libraw-dev" >&2
     exit 1
   fi
-  # Fail rather than silently drop a dependency a future libraw_r.pc adds.
   for lib in $(pkg-config --static --libs-only-l libraw_r); do
     lib="${lib#-l}"
-    if [[ "$known" != *" $lib "* ]]; then
-      echo "libraw needs unexpected library -l$lib; update scripts/package.sh" >&2
-      exit 1
-    fi
+    case "$lib" in
+      raw_r|lcms2|lcms2_fast_float|lcms2_threaded|jpeg)
+        archives+=("$(static_archive "$lib" "${pkg_for[$lib]}")")
+        ;;
+      stdc++|m|pthread|gomp)
+        # Compiler/runtime libraries stay dynamic (stable sonames).
+        archives+=("-l$lib")
+        ;;
+      *)
+        echo "libraw needs unexpected library -l$lib; update scripts/package.sh" >&2
+        exit 1
+        ;;
+    esac
   done
-  local raw lcms2 jpeg
-  raw="$(static_archive raw_r libraw_r)"
-  lcms2="$(static_archive lcms2 lcms2)"
-  jpeg="$(static_archive jpeg libjpeg)"
+  if [[ ${#archives[@]} -eq 0 ]]; then
+    echo "libraw_r.pc lists no libraries to link" >&2
+    exit 1
+  fi
   cat > "$dir/libraw_r.pc" <<EOF
 Name: libraw_r
 Description: Thread-safe LibRaw linked statically for photo-explorer packaging
 Version: $(pkg-config --modversion libraw_r)
 Cflags: $(pkg-config --cflags libraw_r)
-Libs: $raw $lcms2 $jpeg -lstdc++ -fopenmp -pthread -lm
+Libs: ${archives[*]} -fopenmp -pthread
 EOF
 }
 

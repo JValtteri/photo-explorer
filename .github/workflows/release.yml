@@ -25,12 +25,16 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # Debian 13's glibc; package.sh already uses this variable name, so the
+      # build and the post-package check cannot drift apart.
+      PHOTO_EXPLORER_GLIBC_FLOOR: "2.41"
     steps:
       - name: Install dependencies
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git gh build-essential pkg-config \
+            ca-certificates curl git gh build-essential pkg-config tar zstd \
             libraw-dev liblcms2-dev libjpeg-dev libgtk-4-dev
 
       - name: Check out repository
@@ -108,16 +112,28 @@ jobs:
           # NEEDED entries are checked: ldd also lists transitive dependencies,
           # and the distro's GTK4 stack links libjpeg itself on every platform,
           # which is outside what this package controls.
-          readelf -d "$pkg/photo-explorer" | grep NEEDED
+          readelf -d "$pkg/photo-explorer" | grep NEEDED || true
           if readelf -d "$pkg/photo-explorer" | grep NEEDED | grep -Eq 'libraw|liblcms2|libjpeg'; then
             echo "release binary links a shared LibRaw, lcms2 or libjpeg" >&2
+            exit 1
+          fi
+          # Unlike the removed libjpeg ldd assertion (ticket 55), "not found"
+          # only flags unresolved libraries, not transitive GTK dependencies.
+          if ldd "$pkg/photo-explorer" | grep -q 'not found'; then
+            echo "release binary has unresolved shared libraries" >&2
+            ldd "$pkg/photo-explorer" >&2
             exit 1
           fi
 
           # A newer glibc re-versions common symbols (for example libm's
           # sqrtf), so a binary built on it cannot start on Debian 13 even
           # though the shared libraries are otherwise portable.
-          ./scripts/check-glibc-floor.sh "$pkg/photo-explorer" 2.41
+          ./scripts/check-glibc-floor.sh "$pkg/photo-explorer" "$PHOTO_EXPLORER_GLIBC_FLOOR"
+
+          # Record the other dynamic symbol floors (libstdc++, libgomp, GTK)
+          # for diagnostics; only GLIBC_* is gated above.
+          readelf --version-info "$pkg/photo-explorer" \
+            | grep -oE '[A-Za-z0-9_]+_[0-9]+(\.[0-9]+)+' | sort -uV || true
 
           for file in THIRD-PARTY-NOTICES.md licenses/LibRaw-LICENSE.CDDL \
             licenses/LibRaw-LICENSE.LGPL licenses/lcms2-copyright \

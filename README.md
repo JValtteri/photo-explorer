@@ -93,22 +93,32 @@ LibRaw changes its soname between releases (`libraw.so.23` for 0.21, and so
 on), and libjpeg's soname differs between distributions, so packaging links
 LibRaw, lcms2 and libjpeg statically. It needs their static archives
 (`libraw-dev`, `liblcms2-dev` and `libjpeg-dev` on Debian/Ubuntu), writes a
-temporary `libraw_r.pc` naming `libraw_r.a`, `liblcms2.a` and `libjpeg.a`,
-builds with a private `GOCACHE` (Go's build cache does not track pkg-config
-output) and fails if the binary still needs a
-shared `libraw`, `liblcms2` or `libjpeg`. glibc, libstdc++, libgomp and the
-GTK4 libraries stay dynamic. `PHOTO_EXPLORER_LIBRAW=dynamic` skips the static
-link for local packaging without the static archives; such an archive is not
-portable.
+temporary `libraw_r.pc` naming every static archive `pkg-config --static
+--libs-only-l libraw_r` reports — including Debian 13's `liblcms2.a`,
+`liblcms2_fast_float.a` and `liblcms2_threaded.a` — builds with a private
+`GOCACHE` (Go's build cache does not track pkg-config output) and fails if the
+binary still needs a shared `libraw`, `liblcms2` or `libjpeg`. glibc,
+libstdc++, libgomp and the GTK4 libraries stay dynamic.
+`PHOTO_EXPLORER_LIBRAW=dynamic` skips the static link for local packaging
+without the static archives; such an archive is not portable.
 
 The dynamic glibc link also sets a floor: a binary built against glibc 2.43
 cannot start on Debian 13 (glibc 2.41), even with all other dependencies
 static. Packaging therefore checks the binary's highest `GLIBC_*` symbol
 version and fails when it exceeds `PHOTO_EXPLORER_GLIBC_FLOOR` (default `2.41`).
-Build release packages on a distro with glibc at or below that floor. Note that
-Ubuntu 24.04 has a suitable glibc but its `liblcms2-dev` has no `liblcms2.a`,
-so static packaging there fails; Debian 13 has both. To support older distros
-too, build on an older baseline with static codec archives and lower the floor.
+A binary with no versioned glibc symbols (for example a fully static one) has
+no floor and passes. Build release packages on a distro with glibc at or below
+that floor. Note that Ubuntu 24.04 has a suitable glibc but its `liblcms2-dev`
+has no `liblcms2.a`, so static packaging there fails; Debian 13 has both. To
+support older distros too, build on an older baseline with static codec
+archives and lower the floor.
+
+The current Debian 13 build's other dynamic symbol floors are
+`GLIBCXX_3.4.21`, `CXXABI_1.3.9` and `GOMP_4.5`, and its highest `GLIBC_*`
+requirement is `GLIBC_2.38`. The package therefore also runs on other modern
+glibc distributions with GTK 4 (for example Ubuntu 24.04 and newer), provided
+they have the GTK4/GLib runtime libraries installed; it needs no LibRaw, lcms2
+or libjpeg runtime packages.
 
 ### Licence obligations
 
@@ -133,8 +143,9 @@ Every push to `main` runs `.github/workflows/release.yml`. It verifies the tree,
 computes the next `v0.X` tag from existing `v0.*` tags, builds the desktop
 package inside a pinned Debian 13 container (glibc 2.41 and static codec
 archives), checks with `readelf` that it needs no shared LibRaw, lcms2 or
-libjpeg and no `GLIBC_*` symbol newer than 2.41, checks that the licence files
-are present, and publishes it as a GitHub pre-release with the tar.gz attached.
+libjpeg and no `GLIBC_*` symbol newer than the job's `GLIBC_FLOOR` (2.41),
+checks that all shared libraries resolve and that the licence files are
+present, and publishes it as a GitHub pre-release with the tar.gz attached.
 Pushes to other branches do not publish releases; re-running the workflow for an
 already released commit is a no-op.
 

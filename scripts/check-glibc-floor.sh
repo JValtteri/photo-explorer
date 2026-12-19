@@ -7,14 +7,19 @@ set -euo pipefail
 binary="${1:?usage: check-glibc-floor.sh BINARY [FLOOR]}"
 floor="${2:-2.41}" # Debian 13 (trixie) ships glibc 2.41.
 
-highest="$(readelf --version-info "$binary" \
+# Only the "needs" section records what the binary requires; a "definition"
+# section (on a shared library) records what it provides and must not count.
+versions="$(readelf --version-info "$binary" \
+  | awk '/^Version needs section/ { needed=1; next } /^Version [a-z]+ section/ { needed=0 } needed' \
   | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' \
-  | sort -uV \
-  | tail -1 || true)"
-if [[ -z "$highest" ]]; then
-  echo "no versioned GLIBC references found in $binary" >&2
-  exit 1
+  | sort -uV || true)"
+if [[ -z "$versions" ]]; then
+  # A fully static binary, or one with no versioned glibc symbols, has no
+  # glibc floor at all; that is more portable, not a failure.
+  echo "$binary has no versioned GLIBC requirements (nothing newer than GLIBC_$floor)"
+  exit 0
 fi
+highest="$(printf '%s\n' "$versions" | tail -1)"
 
 if [[ "$(printf '%s\n' "GLIBC_$floor" "$highest" | sort -V | tail -1)" != "GLIBC_$floor" ]]; then
   echo "$binary requires $highest, newer than the target $floor" >&2
