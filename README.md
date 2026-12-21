@@ -1,22 +1,40 @@
-# Photo Explorer
+# Photo Explorer <img src="assets/icon.png" width=40></img>
 
-> Work in progress. First beta release coming soon!
+## A Linux file explorer with photo metadata support
 
-A Linux file explorer built specifically to address lack of photo metadata support on common file explorers available for Linux. **Photo Explorer** offers the ability to have photo metadata in the sortable columns in detail view. Explorer also has a preview pane that shows both a preview of the photo and its metadata.
+This is a Linux file explorer built specifically to address lack of photo metadata support on common file explorers available for Linux. **Photo Explorer** offers the ability to have photo metadata in the sortable columns in detail view, as well as a preview pane.
 
-The explorer also shows the real size of the selected folder and all folders listed in a directory. I don't know why this isn't a thing on modern explorers already, since the calculation is reasonably fast on modern Linux.
+![screenshot1](images/photo-explorer-screenshot2.png)
 
-Built with Go and GTK4 (gotk4). 
+Thumbnail view is supported too.
 
-To see how to build the project locally (in case the binary in the upcoming release isn't compatible with your system) see [**commands**](#commands) section below.
+![screenshot2](images/photo-explorer-screenshot3.png)
+
+## Shows real folder sizes
+
+The explorer also shows the real size of the selected folder and all folders listed in the directory. This makes it easy to track down what's eating up your disk space, regardless if it's your photos or not.
+
+![screenshot3](images/screenshot-calculated-size.png)
+
+I don't know why this isn't a thing on modern explorers already, since the calculation is reasonably fast on modern Linux.
+
+## Installing
+
+See [**Releases**](https://github.com/JValtteri/photo-explorer/releases) to download a tar.gz archive.
+
+## Technical stuff
+
+This app is built with **Go** and **GTK4** (gotk4).
+
+To see how to build the project locally (in case the prebuilt binary isn't compatible with your system) see [**commands**](#commands) section below.
 
 ---
 
-**Content below is AI generated and not very human friendly -- pending human review and rewrite.**
+> **Content below is AI generated and not very human friendly -- pending human review and rewrite.**
 
 ---
 
-## Layout
+## Program Layout
 
 - `internal/core` — domain types, ports and listing logic; no UI toolkit and no
   operating-system filesystem calls.
